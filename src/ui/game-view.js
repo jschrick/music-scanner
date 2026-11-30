@@ -35,6 +35,7 @@ const REFS = /** @type {const} */ ([
   'overlay',
   'overlay-title',
   'overlay-text',
+  'overlay-detail',
   'overlay-action',
 ]);
 
@@ -52,6 +53,7 @@ const REFS = /** @type {const} */ ([
  * @property {string} text
  * @property {string} [actionLabel] Shows a button that resolves the overlay with `'action'`.
  * @property {number} [autoHideMs] Dismisses the overlay automatically after this delay.
+ * @property {string} [detail] Small technical line for unexpected errors.
  */
 
 /** @typedef {'action' | 'dismiss'} OverlayResult */
@@ -141,6 +143,7 @@ export class GameView {
 
   showBusy() {
     this.#showOverlay('busy', STRINGS.game.busy, '');
+    setVisible(this.#refs['overlay-detail'], false);
   }
 
   /**
@@ -149,8 +152,10 @@ export class GameView {
    * @param {OverlayMessage} message
    * @returns {Promise<OverlayResult>}
    */
-  showError({ title, text, actionLabel, autoHideMs }) {
+  showError({ title, text, actionLabel, autoHideMs, detail }) {
     this.#showOverlay('error', title, text, actionLabel);
+    this.#refs['overlay-detail'].textContent = detail ?? '';
+    setVisible(this.#refs['overlay-detail'], Boolean(detail));
     const result = new Promise((resolve) => {
       this.#resolveOverlay = resolve;
     });

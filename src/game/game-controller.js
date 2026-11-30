@@ -218,7 +218,7 @@ export class GameController {
     const message = describeError(error);
     const actionLabel = message.action ? ACTION_LABELS[message.action] : STRINGS.game.ok;
 
-    const result = await this.#view.showError({ title: message.title, text: message.text, actionLabel });
+    const result = await this.#view.showError({ title: message.title, text: message.text, actionLabel, detail: message.detail });
     if (result !== 'action') return;
 
     if (message.action === 'settings') {

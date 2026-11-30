@@ -7,7 +7,7 @@
  * without a manual version bump; the cache only matters when offline.
  */
 
-const CACHE = 'music-scanner-v4';
+const CACHE = 'music-scanner-v5';
 
 const APP_SHELL = [
   './',

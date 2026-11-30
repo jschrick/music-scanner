@@ -23,6 +23,7 @@ import { STRINGS } from './strings.js';
  * @property {string} title
  * @property {string} text
  * @property {ErrorAction} action Follow-up the UI should offer, if any.
+ * @property {string} [detail] Technical hint for unexpected errors, so problems can be reported.
  */
 
 /**
@@ -41,7 +42,21 @@ export function describeError(error) {
   // unreachable. Other TypeErrors are bugs and must not pose as network issues.
   if (error instanceof TypeError && /fetch|network/i.test(error.message)) return { ...errors.network, action: null };
   if (error instanceof DOMException) return describeCameraError(error);
-  return { ...errors.unknown, action: null };
+  return { ...errors.unknown, action: null, detail: technicalDetail(error) };
+}
+
+/**
+ * Short technical description of an unexpected error. Spotify error messages
+ * describe the failed command, never the track, so this is safe to show.
+ *
+ * @param {unknown} error
+ */
+export function technicalDetail(error) {
+  if (error instanceof SpotifyApiError) {
+    return [error.status, error.reason, error.message].filter(Boolean).join(' · ');
+  }
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return String(error);
 }
 
 /** @param {DOMException} error */
