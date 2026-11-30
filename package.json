@@ -1,5 +1,5 @@
 {
-  "name": "hitster-scanner",
+  "name": "music-scanner",
   "version": "1.0.0",
   "description": "Static PWA that scans QR song cards and plays the track on Spotify without revealing it.",
   "private": true,

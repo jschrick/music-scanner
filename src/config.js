@@ -14,7 +14,7 @@ export const SPOTIFY_API_URL = 'https://api.spotify.com/v1';
 export const SPOTIFY_SCOPES = ['user-modify-playback-state', 'user-read-playback-state'];
 
 /** Namespace for every localStorage key written by this app. */
-export const STORAGE_PREFIX = 'hitster-scanner:';
+export const STORAGE_PREFIX = 'music-scanner:';
 
 export const SCAN = Object.freeze({
   /** The same QR payload is ignored for this long after it was last handled. */
@@ -24,13 +24,25 @@ export const SCAN = Object.freeze({
 });
 
 export const PLAYBACK = Object.freeze({
-  /** How often "next" may be sent until the scanned track is actually playing. */
-  maxSkipAttempts: 3,
-  /** Polling of the player state after a skip, until it reflects the change. */
+  /** Polling of the player state after starting a track, until it reflects the change. */
   pollIntervalMs: 350,
-  pollTimeoutMs: 3_000,
+  /** Give up if the scanned track is not playing after this long. */
+  startTimeoutMs: 5_000,
   /** Spotify needs a moment after a device transfer before it accepts commands. */
   transferSettleMs: 800,
+});
+
+export const RESUME = Object.freeze({
+  /** Switch back to the playlist this long before the scanned song ends. */
+  leadMs: 1_200,
+  /** Upper bound between two checks, so pauses and seeks are noticed. */
+  maxCheckIntervalMs: 15_000,
+  /** Lower bound between two checks. */
+  minCheckIntervalMs: 300,
+  /** Retry delay after a failed check (e.g. network hiccup). */
+  retryDelayMs: 10_000,
+  /** Consecutive failed checks after which the resume is abandoned. */
+  maxFailures: 3,
 });
 
 export const HTTP = Object.freeze({

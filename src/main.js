@@ -13,6 +13,7 @@ import { SCAN } from './config.js';
 import { ScanGate } from './core/scan-gate.js';
 import { GameController } from './game/game-controller.js';
 import { PlaybackService } from './game/playback-service.js';
+import { ResumeScheduler } from './game/resume-scheduler.js';
 import { Camera } from './scanner/camera.js';
 import { QrScanner } from './scanner/qr-scanner.js';
 import { SpotifyApiClient } from './spotify/api-client.js';
@@ -60,6 +61,7 @@ async function bootstrap() {
     scanner: new QrScanner({ video: gameView.video, intervalMs: SCAN.frameIntervalMs }),
     gate: new ScanGate({ windowMs: SCAN.duplicateWindowMs }),
     playback,
+    resumeScheduler: new ResumeScheduler({ check: () => playback.checkResume() }),
     devicePicker,
     onOpenSettings: openSettings,
   });

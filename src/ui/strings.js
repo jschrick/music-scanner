@@ -11,7 +11,7 @@ export const STRINGS = Object.freeze({
   event: {
     /** Big number in the header. */
     badge: '50',
-    title: 'Hitster',
+    title: 'Musikquiz',
     tagline: 'Die Geburtstags-Edition',
   },
   settings: {
@@ -64,7 +64,7 @@ export const STRINGS = Object.freeze({
     },
     notReached: {
       title: 'Song startet nicht',
-      text: 'In der Warteschlange liegen andere Songs. Leere sie in Spotify und scanne die Karte noch einmal.',
+      text: 'Spotify hat den Song nicht gestartet. Bitte scanne die Karte noch einmal.',
     },
     auth: {
       title: 'Anmeldung abgelaufen',

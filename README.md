@@ -1,7 +1,7 @@
-# Hitster Scanner
+# Music Scanner
 
-A small, dependency-free Progressive Web App for a home-made music quiz in the
-style of *Hitster*. Each song card carries a QR code with a Spotify track
+A small, dependency-free Progressive Web App for a home-made music quiz.
+Each song card carries a QR code with a Spotify track
 link. Point a tablet at a card and the song starts **immediately** on your
 Spotify speaker. **Title, artist and cover are never shown**, so the guessing
 stays fair. When the song ends, the playlist that was running before simply
@@ -178,6 +178,6 @@ CI (`.github/workflows/ci.yml`) runs tests and type check on every push and pull
 ## Privacy
 
 Everything stays on the device: the Client ID, OAuth tokens and the remembered
-device live in `localStorage` under the `hitster-scanner:` prefix. **Alle Daten auf
+device live in `localStorage` under the `music-scanner:` prefix. **Alle Daten auf
 diesem Gerät löschen** in the settings removes them. The app talks only to
 `accounts.spotify.com` and `api.spotify.com`.

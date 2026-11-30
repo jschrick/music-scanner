@@ -1,7 +1,7 @@
 /**
  * Typed wrappers for the Spotify player endpoints used by the game.
  *
- * Responses are reduced to the fields the app needs. Track names, artists and
+ * Responses are reduced to IDs, URIs and numbers. Track names, artists and
  * artwork are dropped right here, so they cannot leak into the UI or logs.
  *
  * @module spotify/player-api
@@ -19,8 +19,12 @@
  */
 
 /**
- * @typedef {object} PlaybackSnapshot
- * @property {string | null} trackId ID of the current item, `null` for ads, episodes or nothing.
+ * @typedef {object} PlaybackState
+ * @property {string | null} trackId ID of the current track, `null` for ads, episodes or nothing.
+ * @property {string | null} itemUri URI of the current item.
+ * @property {string | null} contextUri Playlist/album/artist the item is played from, if any.
+ * @property {number} progressMs
+ * @property {number} durationMs
  * @property {boolean} isPlaying
  */
 
@@ -33,29 +37,45 @@ export class PlayerApi {
   }
 
   /**
-   * @param {string} uri `spotify:track:<id>`
-   * @param {string} [deviceId]
+   * @returns {Promise<PlaybackState | null>} `null` if no device is active.
    */
-  async addToQueue(uri, deviceId) {
-    await this.#client.request('POST', '/me/player/queue', { query: { uri, device_id: deviceId } });
-  }
-
-  /** @param {string} [deviceId] */
-  async skipToNext(deviceId) {
-    await this.#client.request('POST', '/me/player/next', { query: { device_id: deviceId } });
+  async getPlayback() {
+    const json = await this.#client.request('GET', '/me/player', { query: { market: 'from_token' } });
+    if (!json) return null;
+    const item = json.item;
+    return {
+      trackId: item?.type === 'track' ? item.id : null,
+      itemUri: item?.uri ?? null,
+      contextUri: json.context?.uri ?? null,
+      progressMs: json.progress_ms ?? 0,
+      durationMs: item?.duration_ms ?? 0,
+      isPlaying: Boolean(json.is_playing),
+    };
   }
 
   /**
-   * @returns {Promise<PlaybackSnapshot>} Snapshot of what is playing right now.
+   * Starts a single track right away, bypassing the user's queue.
+   *
+   * @param {string} uri `spotify:track:<id>`
    */
-  async getCurrentlyPlaying() {
-    const json = await this.#client.request('GET', '/me/player/currently-playing', {
-      query: { market: 'from_token' },
-    });
-    return {
-      trackId: json?.item?.type === 'track' ? json.item.id : null,
-      isPlaying: Boolean(json?.is_playing),
-    };
+  async playTrack(uri) {
+    await this.#client.request('PUT', '/me/player/play', { body: { uris: [uri] } });
+  }
+
+  /**
+   * Starts a context (playlist, album, …), optionally at a given item and position.
+   *
+   * @param {string} contextUri
+   * @param {object} [start]
+   * @param {string} [start.itemUri] Item inside the context to start with.
+   * @param {number} [start.positionMs] Position inside that item.
+   */
+  async playContext(contextUri, { itemUri, positionMs } = {}) {
+    /** @type {Record<string, unknown>} */
+    const body = { context_uri: contextUri };
+    if (itemUri) body.offset = { uri: itemUri };
+    if (positionMs) body.position_ms = Math.max(0, Math.round(positionMs));
+    await this.#client.request('PUT', '/me/player/play', { body });
   }
 
   /** @returns {Promise<Device[]>} */
@@ -86,7 +106,7 @@ export class PlayerApi {
     await this.#client.request('PUT', '/me/player/pause');
   }
 
-  /** Resumes the current context where it was paused. */
+  /** Resumes the current playback where it was paused. */
   async resume() {
     await this.#client.request('PUT', '/me/player/play');
   }

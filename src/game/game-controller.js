@@ -3,10 +3,11 @@
  *
  *   camera ──scan──► play track ──► "now playing" view ──tap "scan next"──► camera
  *
- * The camera only runs while the camera view is visible; after a successful
- * scan it is released so the tablet can lie on the table showing the
- * "now playing" stage. Coordinates scanner, playback service and view, but
- * knows nothing about DOM details or HTTP.
+ * QR detection only runs while the camera view is visible. The camera stream
+ * itself stays open (hidden) for the whole game, so "scan next card" is
+ * instant and never has to re-acquire the device; it is released when the
+ * game is left or the app goes to the background. Coordinates scanner,
+ * playback service and view, but knows nothing about DOM details or HTTP.
  *
  * @module game/game-controller
  */
@@ -22,6 +23,7 @@ import { STRINGS } from '../ui/strings.js';
 /** @typedef {import('../scanner/qr-scanner.js').QrScanner} QrScanner */
 /** @typedef {import('../core/scan-gate.js').ScanGate} ScanGate */
 /** @typedef {import('./playback-service.js').PlaybackService} PlaybackService */
+/** @typedef {import('./resume-scheduler.js').ResumeScheduler} ResumeScheduler */
 /** @typedef {'camera' | 'playing'} Mode */
 
 const INVALID_CODE_DISPLAY_MS = 2_500;
@@ -40,6 +42,7 @@ export class GameController {
   #scanner;
   #gate;
   #playback;
+  #resumeScheduler;
   #devicePicker;
   #onOpenSettings;
   #active = false;
@@ -57,15 +60,17 @@ export class GameController {
    * @param {QrScanner} deps.scanner
    * @param {ScanGate} deps.gate
    * @param {PlaybackService} deps.playback
+   * @param {ResumeScheduler} deps.resumeScheduler Returns to the playlist after each scanned song.
    * @param {DevicePicker} deps.devicePicker
    * @param {(notice?: string) => void} deps.onOpenSettings
    */
-  constructor({ view, camera, scanner, gate, playback, devicePicker, onOpenSettings }) {
+  constructor({ view, camera, scanner, gate, playback, resumeScheduler, devicePicker, onOpenSettings }) {
     this.#view = view;
     this.#camera = camera;
     this.#scanner = scanner;
     this.#gate = gate;
     this.#playback = playback;
+    this.#resumeScheduler = resumeScheduler;
     this.#devicePicker = devicePicker;
     this.#onOpenSettings = onOpenSettings;
 
@@ -109,7 +114,7 @@ export class GameController {
   /** @param {{ celebrate: boolean }} options */
   async #enterPlayingMode({ celebrate }) {
     this.#mode = 'playing';
-    this.#stopScanning();
+    this.#scanner.stop();
     this.#view.showPlaying({ celebrate });
     await this.#refreshPlayState();
   }
@@ -151,6 +156,7 @@ export class GameController {
 
     this.#view.showBusy();
     await this.#withDevicePrompt(() => this.#playback.playTrack(trackId));
+    this.#resumeScheduler.kick();
     navigator.vibrate?.(VIBRATION_PATTERN_MS);
     this.#view.hideOverlay();
     this.#view.setPlaying(true);
@@ -250,6 +256,7 @@ export class GameController {
     }
     // The wake lock is released automatically when the page is hidden.
     void this.#acquireWakeLock();
+    // In playing mode the camera is re-acquired lazily on "scan next card".
     if (this.#mode === 'camera') void this.#startScanning();
     else void this.#refreshPlayState();
   }
