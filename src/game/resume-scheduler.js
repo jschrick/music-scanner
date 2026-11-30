@@ -10,6 +10,7 @@
  */
 
 import { RESUME } from '../config.js';
+import { NO_LOG } from '../core/diagnostics.js';
 import { AuthRequiredError } from '../spotify/errors.js';
 
 export class ResumeScheduler {
@@ -19,19 +20,23 @@ export class ResumeScheduler {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   #timer;
   #failures = 0;
+  #log;
 
   /**
    * @param {object} deps
    * @param {() => Promise<number | null>} deps.check Returns the delay until the next check, or `null` when done.
    * @param {typeof setTimeout} [deps.setTimeout]
    * @param {typeof clearTimeout} [deps.clearTimeout]
+   * @param {import('../core/diagnostics.js').Logger} [deps.log]
    */
   constructor({
     check,
     // Wrapped: browsers throw "Illegal invocation" when timer functions are called as methods.
     setTimeout = (callback, delay) => globalThis.setTimeout(callback, delay),
     clearTimeout = (handle) => globalThis.clearTimeout(handle),
+    log = NO_LOG,
   }) {
+    this.#log = log;
     this.#check = check;
     this.#setTimeout = setTimeout;
     this.#clearTimeout = clearTimeout;
@@ -62,6 +67,10 @@ export class ResumeScheduler {
       if (next !== null) this.#schedule(next);
     } catch (error) {
       this.#failures += 1;
+      this.#log.add('resume.check-failed', {
+        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        attempt: this.#failures,
+      });
       // Without a session or after repeated failures, the resume is given up quietly:
       // it is a convenience, not worth interrupting the game for.
       if (error instanceof AuthRequiredError || this.#failures >= RESUME.maxFailures) return;

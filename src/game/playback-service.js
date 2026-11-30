@@ -16,6 +16,7 @@
 
 import { PLAYBACK, RESUME } from '../config.js';
 import { sleep as defaultSleep } from '../core/async.js';
+import { NO_LOG, describeUri } from '../core/diagnostics.js';
 import { toTrackUri } from '../core/track-id.js';
 import { NoActiveDeviceError, SpotifyApiError, TrackNotReachedError } from '../spotify/errors.js';
 
@@ -23,6 +24,7 @@ import { NoActiveDeviceError, SpotifyApiError, TrackNotReachedError } from '../s
 /** @typedef {import('../spotify/player-api.js').Device} Device */
 /** @typedef {import('../spotify/player-api.js').PlaybackState} PlaybackState */
 /** @typedef {import('../storage/settings-store.js').SettingsStore} SettingsStore */
+/** @typedef {import('../core/diagnostics.js').Logger} Logger */
 
 /**
  * @typedef {object} ResumePoint
@@ -36,6 +38,7 @@ export class PlaybackService {
   #settings;
   #sleep;
   #now;
+  #log;
   /** @type {string | null} */
   #lastTrackId = null;
   /** @type {ResumePoint | null} */
@@ -57,12 +60,14 @@ export class PlaybackService {
    * @param {SettingsStore} deps.settings Source of the remembered playback device.
    * @param {(ms: number) => Promise<void>} [deps.sleep]
    * @param {() => number} [deps.now]
+   * @param {Logger} [deps.log] Records resume decisions for on-device diagnosis.
    */
-  constructor({ player, settings, sleep = defaultSleep, now = Date.now }) {
+  constructor({ player, settings, sleep = defaultSleep, now = Date.now, log = NO_LOG }) {
     this.#player = player;
     this.#settings = settings;
     this.#sleep = sleep;
     this.#now = now;
+    this.#log = log;
   }
 
   /** Whether a track has been started in this session. */
@@ -87,6 +92,7 @@ export class PlaybackService {
       });
       this.#lastTrackId = trackId;
       this.#watch(trackId);
+      this.#log.add('scan.playing', { track: trackId.slice(0, 4) });
     } finally {
       this.#starting = false;
     }
@@ -101,7 +107,8 @@ export class PlaybackService {
    * - seeking: the end is recalculated on every check
    * - skipping or seeking past the end, so that a queued song plays: that song
    *   plays in full, then the playlist returns (the queue order is kept)
-   * - starting another playlist or album: the return is cancelled
+   * - anything else taking over (autoplay, radio): the playlist returns at once
+   * - the original playlist playing again: nothing left to do
    *
    * @returns {Promise<number | null>} Milliseconds until the next check, or
    *   `null` if there is nothing (left) to resume.
@@ -112,17 +119,27 @@ export class PlaybackService {
     if (!point || !this.#watchedTrackId) return null;
 
     const state = await this.#player.getPlayback();
+    this.#log.add('resume.check', {
+      track: state?.trackId?.slice(0, 4) ?? 'none',
+      watched: this.#watchedTrackId.slice(0, 4),
+      context: describeUri(state?.contextUri),
+      at: state ? `${Math.round(state.progressMs / 1000)}/${Math.round(state.durationMs / 1000)}s` : undefined,
+      playing: state?.isPlaying,
+    });
 
     // Nothing left to play: the song ran out, e.g. after seeking to its end.
-    if (!state?.trackId) return this.#returnTo(point);
+    if (!state?.trackId) return this.#returnTo(point, 'nothing playing');
 
     if (state.trackId !== this.#watchedTrackId) {
-      if (state.contextUri) {
-        // Someone started a playlist or album: their choice wins.
+      if (state.contextUri === point.contextUri) {
+        this.#log.add('resume.done', { reason: 'playlist already back' });
         this.#cancelResume();
         return null;
       }
+      // Autoplay or radio took over after the song: back to the playlist.
+      if (state.contextUri) return this.#returnTo(point, 'autoplay/other context');
       // A context-less song followed: one from the user's queue. Let it play.
+      this.#log.add('resume.queued-song', { track: state.trackId.slice(0, 4) });
       this.#watch(state.trackId);
     }
 
@@ -130,7 +147,8 @@ export class PlaybackService {
     this.#lastProgressMs = state.progressMs;
     const remainingMs = Math.max(0, state.durationMs - state.progressMs);
 
-    if (ranOutAndStopped || remainingMs <= RESUME.leadMs) return this.#returnTo(point);
+    if (ranOutAndStopped) return this.#returnTo(point, 'stopped at end');
+    if (remainingMs <= RESUME.leadMs) return this.#returnTo(point, 'song ending');
     if (!state.isPlaying) return RESUME.maxCheckIntervalMs;
     return clamp(remainingMs - RESUME.leadMs, RESUME.minCheckIntervalMs, RESUME.maxCheckIntervalMs);
   }
@@ -187,6 +205,12 @@ export class PlaybackService {
     this.#resumePoint = state?.contextUri
       ? { contextUri: state.contextUri, itemUri: state.itemUri, positionMs: state.progressMs }
       : null;
+    this.#log.add('scan.remember', {
+      context: describeUri(state?.contextUri),
+      item: state?.trackId?.slice(0, 4) ?? 'none',
+      at: state ? `${Math.round(state.progressMs / 1000)}s` : undefined,
+      device: state ? 'active' : 'none',
+    });
   }
 
   /** @param {string} trackId */
@@ -202,11 +226,23 @@ export class PlaybackService {
 
   /**
    * @param {ResumePoint} point
+   * @param {string} reason Logged for diagnosis.
    * @returns {Promise<null>} Always `null`: nothing left to check afterwards.
    */
-  async #returnTo(point) {
+  async #returnTo(point, reason) {
+    const watched = this.#watchedTrackId;
     this.#cancelResume();
-    await this.#resume(point);
+    this.#log.add('resume.start', { reason, context: describeUri(point.contextUri), at: `${Math.round(point.positionMs / 1000)}s` });
+    try {
+      await this.#resume(point);
+      this.#log.add('resume.ok');
+    } catch (error) {
+      this.#log.add('resume.failed', describeError(error));
+      // Keep the point, so the scheduler's retry tries again.
+      this.#resumePoint = point;
+      this.#watchedTrackId = watched;
+      throw error;
+    }
     return null;
   }
 
@@ -215,6 +251,7 @@ export class PlaybackService {
     try {
       await this.#player.playContext(point.contextUri, { itemUri: point.itemUri ?? undefined, positionMs: point.positionMs });
     } catch (error) {
+      this.#log.add('resume.offset-rejected', describeError(error));
       // The interrupted item may not belong to the context (e.g. it came from
       // the queue). Starting the context itself is the next best thing.
       const rejected = error instanceof SpotifyApiError && !(error instanceof NoActiveDeviceError) && [400, 404].includes(error.status);
@@ -260,6 +297,15 @@ export class PlaybackService {
       return operation();
     }
   }
+}
+
+/**
+ * @param {unknown} error
+ * @returns {import('../core/diagnostics.js').Details}
+ */
+function describeError(error) {
+  if (error instanceof SpotifyApiError) return { status: error.status, reason: error.reason, message: error.message };
+  return { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
 }
 
 /**

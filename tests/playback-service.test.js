@@ -278,15 +278,39 @@ describe('PlaybackService', () => {
       assert.equal(player.contextStarts[0].contextUri, PLAYLIST);
     });
 
-    it('does not interfere when someone changed the music', async () => {
+    it('returns to the playlist when autoplay or radio took over', async () => {
       await service.playTrack(SCANNED);
       await service.checkResume();
       clock.advance(10_000);
-      await player.playContext('spotify:playlist:other');
+      await player.playContext('spotify:playlist:other'); // e.g. autoplay after seeking to the end
+      player.contextStarts = [];
+
+      assert.equal(await service.checkResume(), null);
+      assert.deepEqual(player.contextStarts, [{ contextUri: PLAYLIST, itemUri: uri('P2'), positionMs: 30_000 }]);
+    });
+
+    it('does nothing when the playlist is already playing again', async () => {
+      await service.playTrack(SCANNED);
+      await service.checkResume();
+      await player.playContext(PLAYLIST, { itemUri: uri('P3') });
       player.contextStarts = [];
 
       assert.equal(await service.checkResume(), null);
       assert.deepEqual(player.contextStarts, []);
+    });
+
+    it('keeps the playlist position when returning fails, so a retry can succeed', async () => {
+      await service.playTrack(SCANNED);
+      await service.checkResume();
+      player.seek(DURATION_MS - 500);
+      player.activeDeviceId = null;
+      clock.advance(1_000);
+
+      await assert.rejects(service.checkResume());
+      player.activeDeviceId = 'speaker';
+      await runResumeChecks();
+
+      assert.equal(player.contextStarts[0]?.itemUri, uri('P2'));
     });
 
     it('still resumes when the end was noticed late', async () => {

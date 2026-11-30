@@ -35,6 +35,10 @@ const REFS = /** @type {const} */ ([
   'connected-label',
   'start',
   'logout',
+  'diagnostics',
+  'diag-log',
+  'diag-copy',
+  'diag-clear',
 ]);
 
 export class SettingsScreen {
@@ -44,16 +48,19 @@ export class SettingsScreen {
   #auth;
   #onStartGame;
   #navigateTo;
+  #log;
 
   /**
    * @param {object} deps
    * @param {HTMLElement} deps.root
    * @param {SettingsStore} deps.settings
    * @param {SpotifyAuth} deps.auth
+   * @param {import('../core/diagnostics.js').DiagnosticsLog} deps.log Shown in the "Diagnose" section.
    * @param {() => void} deps.onStartGame
    * @param {(url: string) => void} [deps.navigateTo] Leaves the app, used for the Spotify login.
    */
-  constructor({ root, settings, auth, onStartGame, navigateTo = (url) => location.assign(url) }) {
+  constructor({ root, settings, auth, log, onStartGame, navigateTo = (url) => location.assign(url) }) {
+    this.#log = log;
     this.#root = root;
     this.#refs = collectRefs(root, REFS);
     this.#settings = settings;
@@ -70,6 +77,7 @@ export class SettingsScreen {
    */
   show({ notice } = {}) {
     this.#showNotice(notice ?? null);
+    if (/** @type {HTMLDetailsElement} */ (this.#refs.diagnostics).open) this.#renderLog();
     this.#render();
     this.#root.hidden = false;
   }
@@ -90,6 +98,19 @@ export class SettingsScreen {
 
   #bindEvents() {
     const refs = this.#refs;
+    refs.diagnostics.addEventListener('toggle', () => this.#renderLog());
+    refs['diag-clear'].addEventListener('click', () => {
+      this.#log.clear();
+      this.#renderLog();
+    });
+    refs['diag-copy'].addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(this.#log.toText());
+        refs['diag-copy'].textContent = 'Kopiert ✓';
+      } catch {
+        getSelection()?.selectAllChildren(refs['diag-log']);
+      }
+    });
     refs['panel-setup'].addEventListener('submit', (event) => {
       event.preventDefault();
       void this.#saveClientIdAndLogin();
@@ -101,6 +122,11 @@ export class SettingsScreen {
     refs.logout.addEventListener('click', () => {
       if (confirm(STRINGS.settings.resetConfirm)) this.#forgetEverything();
     });
+  }
+
+  #renderLog() {
+    this.#refs['diag-log'].textContent = this.#log.toText() || '(leer)';
+    this.#refs['diag-copy'].textContent = 'Kopieren';
   }
 
   #render() {

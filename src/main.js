@@ -22,6 +22,7 @@ import { PlayerApi } from './spotify/player-api.js';
 import { JsonStore } from './storage/json-store.js';
 import { SettingsStore } from './storage/settings-store.js';
 import { DevicePicker } from './ui/device-picker.js';
+import { DiagnosticsLog } from './core/diagnostics.js';
 import { describeError } from './ui/error-messages.js';
 import { GameView } from './ui/game-view.js';
 import { SettingsScreen } from './ui/settings-screen.js';
@@ -32,6 +33,7 @@ const ROUTE_SETTINGS = '#settings';
 async function bootstrap() {
   const store = new JsonStore(localStorage);
   const settings = new SettingsStore(store);
+  const log = new DiagnosticsLog({ store });
   const auth = new SpotifyAuth({
     store,
     getClientId: () => settings.getClientId(),
@@ -40,6 +42,14 @@ async function bootstrap() {
   const playback = new PlaybackService({
     player: new PlayerApi(new SpotifyApiClient({ auth })),
     settings,
+    log,
+  });
+  const resumeScheduler = new ResumeScheduler({ check: () => playback.checkResume(), log });
+  // Timers are frozen while the app is in the background (e.g. while someone uses
+  // the Spotify app on the same tablet). Catch up as soon as it is visible again.
+  document.addEventListener('visibilitychange', () => {
+    log.add(document.hidden ? 'app.hidden' : 'app.visible');
+    if (!document.hidden) resumeScheduler.kick();
   });
   const devicePicker = new DevicePicker({
     dialog: /** @type {HTMLDialogElement} */ (requireElement('device-dialog')),
@@ -61,7 +71,7 @@ async function bootstrap() {
     scanner: new QrScanner({ video: gameView.video, intervalMs: SCAN.frameIntervalMs }),
     gate: new ScanGate({ windowMs: SCAN.duplicateWindowMs }),
     playback,
-    resumeScheduler: new ResumeScheduler({ check: () => playback.checkResume() }),
+    resumeScheduler,
     devicePicker,
     onOpenSettings: openSettings,
   });
@@ -69,6 +79,7 @@ async function bootstrap() {
     root: requireElement('settings-screen'),
     settings,
     auth,
+    log,
     onStartGame: () => navigate(ROUTE_PLAY),
   });
 
