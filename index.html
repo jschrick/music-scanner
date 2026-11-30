@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111318">
+  <meta name="description" content="QR-Codes scannen und Songs abspielen, ohne Titel oder Interpret anzuzeigen.">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <link rel="stylesheet" href="./style.css">
+  <title>Music Scanner App</title>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Music Scanner App</h1>
+    <span id="connection-status" class="connection-status">Nicht angemeldet</span>
+  </header>
+
+  <main>
+    <section id="setup-view" class="setup-card" aria-labelledby="setup-title">
+      <h2 id="setup-title">Spotify verbinden</h2>
+      <p>Gib die Client ID deiner Spotify-App ein. Sie wird nur auf diesem Geraet gespeichert.</p>
+      <form id="client-id-form">
+        <label for="client-id">Spotify Client ID</label>
+        <input id="client-id" name="clientId" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>
+        <button class="primary-button" type="submit">Speichern und anmelden</button>
+      </form>
+      <div class="redirect-box">
+        <span class="field-label">Redirect-URI (genau so im Spotify Dashboard eintragen)</span>
+        <code id="redirect-uri-setup"></code>
+        <button id="copy-redirect-setup" class="secondary-button" type="button">Redirect-URI kopieren</button>
+      </div>
+      <button id="login-button" class="primary-button" type="button" hidden>Bei Spotify anmelden</button>
+      <p id="setup-message" class="message" aria-live="polite"></p>
+    </section>
+
+    <section id="scanner-view" class="scanner-view" hidden>
+      <div class="camera-panel">
+        <video id="camera" autoplay muted playsinline aria-label="Kamerabild zum Scannen"></video>
+        <div class="scan-overlay" aria-hidden="true">
+          <div class="scan-frame"></div>
+          <span>Karte in den Rahmen halten</span>
+        </div>
+        <div id="playback-indicator" class="playback-indicator" aria-live="polite" aria-atomic="true">Kamera bereit</div>
+      </div>
+
+      <div class="scanner-toolbar">
+        <div class="redirect-inline">
+          <span class="field-label">Redirect-URI</span>
+          <code id="redirect-uri-scanner"></code>
+          <button id="copy-redirect-scanner" class="text-button" type="button">Kopieren</button>
+        </div>
+        <p id="app-message" class="message" aria-live="polite"></p>
+      </div>
+
+      <div class="controls" aria-label="Wiedergabesteuerung">
+        <button id="pause-button" class="control-button" type="button">Pause/Weiter</button>
+        <button id="replay-button" class="control-button" type="button">Nochmal abspielen</button>
+        <button id="devices-button" class="control-button" type="button">Geraet waehlen</button>
+        <button id="logout-button" class="control-button logout-button" type="button">Abmelden</button>
+      </div>
+    </section>
+
+    <section id="devices-panel" class="devices-panel" aria-labelledby="devices-title" hidden>
+      <div class="devices-card">
+        <h2 id="devices-title">Spotify-Geraet waehlen</h2>
+        <p>Tippe auf ein Geraet, um die Wiedergabe dorthin zu uebertragen.</p>
+        <ul id="device-list" class="device-list"></ul>
+        <p id="devices-message" class="message" aria-live="polite"></p>
+        <button id="close-devices-button" class="secondary-button" type="button">Zurueck</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="./config.js"></script>
+  <script defer src="./app.js"></script>
+</body>
+</html>
