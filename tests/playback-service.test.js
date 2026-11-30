@@ -37,6 +37,8 @@ class SimulatedPlayer {
     this.activeDeviceId = 'speaker';
     this.devices = [{ id: 'speaker', name: 'Speaker', type: 'Speaker', isActive: true, isRestricted: false }];
     this.ignorePlayTrack = false;
+    /** Spotify variant that stays paused on the last track instead of clearing it. */
+    this.stayOnLastTrack = false;
     this.startPaused = false;
     /** @type {string[]} */
     this.calls = [];
@@ -62,6 +64,11 @@ class SimulatedPlayer {
       const items = this.contextUri ? this.contexts[this.contextUri] ?? [] : [];
       const index = items.indexOf(this.current);
       const next = this.userQueue.shift() ?? (index >= 0 ? items[index + 1] : undefined) ?? null;
+      if (!next && this.stayOnLastTrack) {
+        this.positionMs = 0;
+        this.playing = false;
+        return;
+      }
       this.#start(next);
       this.startedAt = endedAt;
       if (!next) this.playing = false;
@@ -127,6 +134,12 @@ class SimulatedPlayer {
     this.#requireDevice();
     this.positionMs = this.progressMs;
     this.playing = false;
+  }
+
+  /** Seeking in the Spotify app. @param {number} positionMs */
+  seek(positionMs) {
+    this.positionMs = positionMs;
+    this.startedAt = this.clock.now();
   }
 
   async resume() {
@@ -282,6 +295,60 @@ describe('PlaybackService', () => {
       clock.advance(DURATION_MS + 5_000);
 
       assert.equal(await service.checkResume(), null);
+      assert.equal(player.contextStarts[0].itemUri, uri('P2'));
+    });
+
+    it('returns to the playlist after seeking to the end of the scanned song', async () => {
+      await service.playTrack(SCANNED);
+      await service.checkResume();
+      player.seek(DURATION_MS - 500);
+      clock.advance(RESUME.maxCheckIntervalMs);
+
+      await runResumeChecks();
+
+      assert.equal(player.contextStarts[0].itemUri, uri('P2'));
+    });
+
+    it('notices a seek close to the end in time', async () => {
+      await service.playTrack(SCANNED);
+      clock.advance(await service.checkResume() ?? 0);
+      player.seek(DURATION_MS - 3_000);
+      const startedAt = clock.now();
+
+      await runResumeChecks();
+
+      assert.ok(clock.now() - startedAt < 3_000, 'returned before the song ran out');
+      assert.equal(player.contextStarts.length, 1);
+    });
+
+    it('plays queued songs in full when the scanned song was skipped, then returns', async () => {
+      player.userQueue = ['Q1', 'Q2'];
+      await service.playTrack(SCANNED);
+      await service.checkResume();
+      player.seek(DURATION_MS); // skipped: Spotify moves on to the queue
+      clock.advance(RESUME.maxCheckIntervalMs);
+
+      assert.notEqual(await service.checkResume(), null);
+      assert.equal(player.current, 'Q1');
+      assert.deepEqual(player.contextStarts, []);
+
+      await runResumeChecks();
+
+      assert.equal(player.contextStarts[0].itemUri, uri('P2'));
+      assert.deepEqual(player.userQueue, ['Q2']);
+    });
+
+    it('returns when Spotify stopped on the finished song', async () => {
+      player.stayOnLastTrack = true;
+      await service.playTrack(SCANNED);
+      await service.checkResume();
+      clock.advance(60_000);
+      await service.checkResume();
+      player.seek(DURATION_MS);
+      clock.advance(RESUME.maxCheckIntervalMs);
+
+      await runResumeChecks();
+
       assert.equal(player.contextStarts[0].itemUri, uri('P2'));
     });
 

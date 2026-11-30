@@ -35,8 +35,8 @@ export const PLAYBACK = Object.freeze({
 export const RESUME = Object.freeze({
   /** Switch back to the playlist this long before the scanned song ends. */
   leadMs: 1_200,
-  /** Upper bound between two checks, so pauses and seeks are noticed. */
-  maxCheckIntervalMs: 15_000,
+  /** Upper bound between two checks, so seeks in the Spotify app are noticed in time. */
+  maxCheckIntervalMs: 4_000,
   /** Lower bound between two checks. */
   minCheckIntervalMs: 300,
   /** Retry delay after a failed check (e.g. network hiccup). */

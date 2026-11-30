@@ -40,9 +40,14 @@ export class PlaybackService {
   #lastTrackId = null;
   /** @type {ResumePoint | null} */
   #resumePoint = null;
-  /** Remaining time of the scanned song at the last check; tells a natural end from a manual skip. */
-  #lastRemainingMs = Number.POSITIVE_INFINITY;
-  #lastCheckAt = 0;
+  /**
+   * The song whose end triggers the return to the playlist: the scanned one,
+   * or a queued song that Spotify played after it (e.g. after a skip).
+   * @type {string | null}
+   */
+  #watchedTrackId = null;
+  /** Progress of the watched song at the last check; detects a song that ran out and stopped. */
+  #lastProgressMs = 0;
   /** True while a scanned track is being started; resume checks wait meanwhile. */
   #starting = false;
 
@@ -81,7 +86,7 @@ export class PlaybackService {
         await this.#waitUntilPlaying(trackId);
       });
       this.#lastTrackId = trackId;
-      this.#lastRemainingMs = Number.POSITIVE_INFINITY;
+      this.#watch(trackId);
     } finally {
       this.#starting = false;
     }
@@ -91,35 +96,41 @@ export class PlaybackService {
    * Returns to the interrupted playlist once the scanned song is about to end.
    * Meant to be called repeatedly; the return value says when to call again.
    *
+   * Changes made in the Spotify app are respected:
+   * - pausing: keeps waiting
+   * - seeking: the end is recalculated on every check
+   * - skipping or seeking past the end, so that a queued song plays: that song
+   *   plays in full, then the playlist returns (the queue order is kept)
+   * - starting another playlist or album: the return is cancelled
+   *
    * @returns {Promise<number | null>} Milliseconds until the next check, or
    *   `null` if there is nothing (left) to resume.
    */
   async checkResume() {
     if (this.#starting) return RESUME.minCheckIntervalMs * 3;
     const point = this.#resumePoint;
-    if (!point || !this.#lastTrackId) return null;
+    if (!point || !this.#watchedTrackId) return null;
 
     const state = await this.#player.getPlayback();
-    const checkedAt = this.#now();
 
-    if (state?.trackId !== this.#lastTrackId) {
-      // The song is gone. If it was about to end, we were just a little late:
-      // resume anyway. Otherwise someone changed the music on purpose; leave it.
-      const expectedToHaveEnded = checkedAt - this.#lastCheckAt >= this.#lastRemainingMs - RESUME.leadMs;
-      this.#resumePoint = null;
-      if (expectedToHaveEnded) await this.#resume(point);
-      return null;
+    // Nothing left to play: the song ran out, e.g. after seeking to its end.
+    if (!state?.trackId) return this.#returnTo(point);
+
+    if (state.trackId !== this.#watchedTrackId) {
+      if (state.contextUri) {
+        // Someone started a playlist or album: their choice wins.
+        this.#cancelResume();
+        return null;
+      }
+      // A context-less song followed: one from the user's queue. Let it play.
+      this.#watch(state.trackId);
     }
 
+    const ranOutAndStopped = !state.isPlaying && state.progressMs < 1_000 && this.#lastProgressMs > 3_000;
+    this.#lastProgressMs = state.progressMs;
     const remainingMs = Math.max(0, state.durationMs - state.progressMs);
-    this.#lastRemainingMs = remainingMs;
-    this.#lastCheckAt = checkedAt;
 
-    if (remainingMs <= RESUME.leadMs) {
-      this.#resumePoint = null;
-      await this.#resume(point);
-      return null;
-    }
+    if (ranOutAndStopped || remainingMs <= RESUME.leadMs) return this.#returnTo(point);
     if (!state.isPlaying) return RESUME.maxCheckIntervalMs;
     return clamp(remainingMs - RESUME.leadMs, RESUME.minCheckIntervalMs, RESUME.maxCheckIntervalMs);
   }
@@ -171,11 +182,32 @@ export class PlaybackService {
    * @param {PlaybackState | null} state
    */
   #rememberResumePoint(state) {
-    const scannedSongIsPlaying = state?.trackId != null && state.trackId === this.#lastTrackId;
+    const scannedSongIsPlaying = state?.trackId != null && state.trackId === this.#watchedTrackId;
     if (scannedSongIsPlaying && this.#resumePoint) return;
     this.#resumePoint = state?.contextUri
       ? { contextUri: state.contextUri, itemUri: state.itemUri, positionMs: state.progressMs }
       : null;
+  }
+
+  /** @param {string} trackId */
+  #watch(trackId) {
+    this.#watchedTrackId = trackId;
+    this.#lastProgressMs = 0;
+  }
+
+  #cancelResume() {
+    this.#resumePoint = null;
+    this.#watchedTrackId = null;
+  }
+
+  /**
+   * @param {ResumePoint} point
+   * @returns {Promise<null>} Always `null`: nothing left to check afterwards.
+   */
+  async #returnTo(point) {
+    this.#cancelResume();
+    await this.#resume(point);
+    return null;
   }
 
   /** @param {ResumePoint} point */
