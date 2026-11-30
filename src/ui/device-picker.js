@@ -1,6 +1,6 @@
 /**
- * Modal bottom sheet listing the available Spotify Connect devices.
- * Shared by the settings screen and the game screen.
+ * Modal bottom sheet listing the available Spotify Connect devices. Shown
+ * when Spotify reports that no device is active, so playback has a target.
  *
  * @module ui/device-picker
  */
@@ -59,15 +59,12 @@ export class DevicePicker {
   /**
    * Opens the sheet and waits for the user's choice.
    *
-   * @param {object} [options]
-   * @param {'manual' | 'no-active-device'} [options.reason] Adjusts the intro text.
    * @returns {Promise<Device | null>} The chosen device, or `null` if cancelled.
    */
-  pick({ reason = 'manual' } = {}) {
+  pick() {
     if (this.#dialog.open) this.#dialog.close();
     this.#selection = null;
-    this.#refs.intro.textContent =
-      reason === 'no-active-device' ? STRINGS.devices.introNoActive : STRINGS.devices.introManual;
+    this.#refs.intro.textContent = STRINGS.devices.intro;
 
     const choice = new Promise((resolve) => {
       this.#resolve = resolve;

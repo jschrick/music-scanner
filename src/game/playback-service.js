@@ -40,8 +40,8 @@ export class PlaybackService {
     this.#now = now;
   }
 
-  /** Whether a track has been played in this session, i.e. "replay" is possible. */
-  get hasLastTrack() {
+  /** Whether a track has been started in this session. */
+  get hasPlayedTrack() {
     return this.#lastTrackId !== null;
   }
 
@@ -62,26 +62,6 @@ export class PlaybackService {
   }
 
   /**
-   * Restarts the last scanned track. Seeks to 0 if it is still the current
-   * track, otherwise queues it again.
-   *
-   * @returns {Promise<boolean>} `false` if nothing has been scanned yet.
-   */
-  async replay() {
-    const trackId = this.#lastTrackId;
-    if (!trackId) return false;
-
-    const snapshot = await this.#player.getCurrentlyPlaying();
-    if (snapshot.trackId !== trackId) {
-      await this.playTrack(trackId);
-      return true;
-    }
-    await this.#player.seek(0);
-    if (!snapshot.isPlaying) await this.#player.resume();
-    return true;
-  }
-
-  /**
    * Pauses if playing, resumes otherwise.
    *
    * @returns {Promise<boolean>} The new state: `true` if playing now.
@@ -98,9 +78,9 @@ export class PlaybackService {
     });
   }
 
-  /** @returns {Promise<import('../spotify/player-api.js').PlayerStatus>} */
-  getStatus() {
-    return this.#player.getStatus();
+  /** @returns {Promise<boolean>} Whether Spotify is currently playing. */
+  async isPlaying() {
+    return (await this.#player.getCurrentlyPlaying()).isPlaying;
   }
 
   /** @returns {Promise<Device[]>} */

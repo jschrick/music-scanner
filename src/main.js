@@ -60,7 +60,6 @@ async function bootstrap() {
     scanner: new QrScanner({ video: gameView.video, intervalMs: SCAN.frameIntervalMs }),
     gate: new ScanGate({ windowMs: SCAN.duplicateWindowMs }),
     playback,
-    settings,
     devicePicker,
     onOpenSettings: openSettings,
   });
@@ -68,8 +67,6 @@ async function bootstrap() {
     root: requireElement('settings-screen'),
     settings,
     auth,
-    playback,
-    devicePicker,
     onStartGame: () => navigate(ROUTE_PLAY),
   });
 

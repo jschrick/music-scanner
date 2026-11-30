@@ -19,8 +19,6 @@ export const STORAGE_PREFIX = 'hitster-scanner:';
 export const SCAN = Object.freeze({
   /** The same QR payload is ignored for this long after it was last handled. */
   duplicateWindowMs: 5_000,
-  /** Time the "now playing" confirmation stays visible before scanning resumes. */
-  cooldownMs: 2_000,
   /** Minimum time between two detection attempts (keeps the tablet cool). */
   frameIntervalMs: 150,
 });

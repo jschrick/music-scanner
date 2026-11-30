@@ -1,7 +1,11 @@
 /**
- * Settings screen: Client ID, redirect URI, Spotify account and playback device.
+ * Settings screen. Shows exactly one of three panels:
  *
- * Everything entered here is stored on the device only.
+ * 1. **setup** – no Client ID yet: enter it, then go straight to the Spotify login
+ * 2. **login** – Client ID known but no session (e.g. token revoked): log in again
+ * 3. **ready** – connected: start the game or log out
+ *
+ * The Client ID is never displayed again once it is saved.
  *
  * @module ui/settings-screen
  */
@@ -13,35 +17,31 @@ import { STRINGS } from './strings.js';
 
 /** @typedef {import('../storage/settings-store.js').SettingsStore} SettingsStore */
 /** @typedef {import('../spotify/auth.js').SpotifyAuth} SpotifyAuth */
-/** @typedef {import('../game/playback-service.js').PlaybackService} PlaybackService */
-/** @typedef {import('./device-picker.js').DevicePicker} DevicePicker */
 
 const REFS = /** @type {const} */ ([
+  'event-badge',
+  'event-title',
+  'event-tagline',
   'notice',
-  'client-badge',
-  'client-form',
+  'panel-setup',
+  'setup-intro',
   'client-input',
   'client-error',
-  'redirect-uri',
-  'copy-redirect',
-  'account-badge',
+  'panel-login',
+  'login-intro',
   'login',
-  'logout',
-  'device-badge',
-  'choose-device',
+  'change-client',
+  'panel-ready',
+  'connected-label',
   'start',
-  'reset',
+  'logout',
 ]);
-
-const COPY_FEEDBACK_MS = 2_000;
 
 export class SettingsScreen {
   #root;
   #refs;
   #settings;
   #auth;
-  #playback;
-  #devicePicker;
   #onStartGame;
   #navigateTo;
 
@@ -50,20 +50,17 @@ export class SettingsScreen {
    * @param {HTMLElement} deps.root
    * @param {SettingsStore} deps.settings
    * @param {SpotifyAuth} deps.auth
-   * @param {PlaybackService} deps.playback
-   * @param {DevicePicker} deps.devicePicker
    * @param {() => void} deps.onStartGame
    * @param {(url: string) => void} [deps.navigateTo] Leaves the app, used for the Spotify login.
    */
-  constructor({ root, settings, auth, playback, devicePicker, onStartGame, navigateTo = (url) => location.assign(url) }) {
+  constructor({ root, settings, auth, onStartGame, navigateTo = (url) => location.assign(url) }) {
     this.#root = root;
     this.#refs = collectRefs(root, REFS);
     this.#settings = settings;
     this.#auth = auth;
-    this.#playback = playback;
-    this.#devicePicker = devicePicker;
     this.#onStartGame = onStartGame;
     this.#navigateTo = navigateTo;
+    this.#renderStaticTexts();
     this.#bindEvents();
   }
 
@@ -81,69 +78,49 @@ export class SettingsScreen {
     this.#root.hidden = true;
   }
 
+  #renderStaticTexts() {
+    const refs = this.#refs;
+    refs['event-badge'].textContent = STRINGS.event.badge;
+    refs['event-title'].textContent = STRINGS.event.title;
+    refs['event-tagline'].textContent = STRINGS.event.tagline;
+    refs['setup-intro'].textContent = STRINGS.settings.setupIntro;
+    refs['login-intro'].textContent = STRINGS.settings.loginIntro;
+    refs['connected-label'].textContent = STRINGS.settings.connected;
+  }
+
   #bindEvents() {
     const refs = this.#refs;
-    refs['client-form'].addEventListener('submit', (event) => {
+    refs['panel-setup'].addEventListener('submit', (event) => {
       event.preventDefault();
-      this.#saveClientId();
+      void this.#saveClientIdAndLogin();
     });
     refs['client-input'].addEventListener('input', () => setVisible(refs['client-error'], false));
-    refs['copy-redirect'].addEventListener('click', () => this.#copyRedirectUri());
     refs.login.addEventListener('click', () => this.#login());
-    refs.logout.addEventListener('click', () => {
-      this.#auth.logout();
-      this.#render();
-    });
-    refs['choose-device'].addEventListener('click', () => this.#chooseDevice());
+    refs['change-client'].addEventListener('click', () => this.#forgetEverything());
     refs.start.addEventListener('click', () => this.#onStartGame());
-    refs.reset.addEventListener('click', () => this.#reset());
+    refs.logout.addEventListener('click', () => {
+      if (confirm(STRINGS.settings.resetConfirm)) this.#forgetEverything();
+    });
   }
 
   #render() {
-    const refs = this.#refs;
-    const clientId = this.#settings.getClientId();
+    const hasClientId = Boolean(this.#settings.getClientId());
     const loggedIn = this.#auth.isLoggedIn();
-    const device = this.#settings.getDevice();
-
-    const input = /** @type {HTMLInputElement} */ (refs['client-input']);
-    if (document.activeElement !== input) input.value = clientId ?? '';
-    refs['redirect-uri'].textContent = this.#auth.redirectUri;
-
-    setBadge(refs['client-badge'], clientId ? STRINGS.badges.done : STRINGS.badges.missing, Boolean(clientId));
-    setBadge(refs['account-badge'], loggedIn ? STRINGS.badges.loggedIn : STRINGS.badges.loggedOut, loggedIn);
-    setBadge(refs['device-badge'], device?.name ?? STRINGS.badges.noDevice, Boolean(device));
-
-    setVisible(refs.login, !loggedIn);
-    setVisible(refs.logout, loggedIn);
-    /** @type {HTMLButtonElement} */ (refs.login).disabled = !clientId;
-    /** @type {HTMLButtonElement} */ (refs['choose-device']).disabled = !loggedIn;
-    /** @type {HTMLButtonElement} */ (refs.start).disabled = !loggedIn;
+    setVisible(this.#refs['panel-setup'], !hasClientId);
+    setVisible(this.#refs['panel-login'], hasClientId && !loggedIn);
+    setVisible(this.#refs['panel-ready'], loggedIn);
   }
 
-  #saveClientId() {
+  async #saveClientIdAndLogin() {
     const input = /** @type {HTMLInputElement} */ (this.#refs['client-input']);
     const value = input.value.trim().toLowerCase();
     if (!isValidClientId(value)) {
       setVisible(this.#refs['client-error'], true);
       return;
     }
-    // Tokens are bound to the Client ID that issued them.
-    if (value !== this.#settings.getClientId()) this.#auth.logout();
     this.#settings.setClientId(value);
-    input.blur();
-    this.#render();
-  }
-
-  async #copyRedirectUri() {
-    const button = this.#refs['copy-redirect'];
-    try {
-      await navigator.clipboard.writeText(this.#auth.redirectUri);
-      button.textContent = STRINGS.settings.copied;
-      setTimeout(() => (button.textContent = STRINGS.settings.copy), COPY_FEEDBACK_MS);
-    } catch {
-      // Clipboard can be unavailable (e.g. permissions); select the text for manual copying.
-      getSelection()?.selectAllChildren(this.#refs['redirect-uri']);
-    }
+    input.value = '';
+    await this.#login();
   }
 
   async #login() {
@@ -151,23 +128,12 @@ export class SettingsScreen {
       this.#navigateTo(await this.#auth.createLoginUrl());
     } catch (error) {
       this.#showNotice(describeError(error).text);
+      this.#render();
     }
   }
 
-  async #chooseDevice() {
-    const device = await this.#devicePicker.pick();
-    if (!device) return;
-    try {
-      await this.#playback.selectDevice(device);
-      this.#showNotice(null);
-    } catch (error) {
-      this.#showNotice(describeError(error).text);
-    }
-    this.#render();
-  }
-
-  #reset() {
-    if (!confirm(STRINGS.settings.resetConfirm)) return;
+  /** Logs out and removes the Client ID, returning to the first setup step. */
+  #forgetEverything() {
     this.#auth.logout();
     this.#settings.clear();
     this.#showNotice(null);
@@ -179,14 +145,4 @@ export class SettingsScreen {
     this.#refs.notice.textContent = text ?? '';
     setVisible(this.#refs.notice, Boolean(text));
   }
-}
-
-/**
- * @param {HTMLElement} badge
- * @param {string} text
- * @param {boolean} ok
- */
-function setBadge(badge, text, ok) {
-  badge.textContent = text;
-  badge.dataset.state = ok ? 'ok' : 'todo';
 }

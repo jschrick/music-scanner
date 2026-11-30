@@ -5,8 +5,8 @@ Usage: python tools/render_icons.py assets/icons
 import sys
 from PIL import Image, ImageDraw
 
-BG = (13, 15, 20, 255)
-ACCENT = (62, 224, 143, 255)
+BG = (20, 15, 31, 255)
+ACCENT = (242, 196, 109, 255)
 SS = 4  # supersampling factor
 
 

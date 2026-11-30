@@ -71,11 +71,6 @@ class SimulatedPlayer {
     this.#requireDevice();
     this.isPlaying = true;
   }
-
-  /** @param {number} ms */
-  async seek(ms) {
-    this.calls.push(`seek:${ms}`);
-  }
 }
 
 describe('PlaybackService', () => {
@@ -164,34 +159,27 @@ describe('PlaybackService', () => {
     });
   });
 
-  describe('replay', () => {
-    it('does nothing before the first scan', async () => {
-      assert.equal(await service.replay(), false);
-      assert.equal(service.hasLastTrack, false);
+  describe('hasPlayedTrack', () => {
+    it('becomes true after the first successful scan', async () => {
+      assert.equal(service.hasPlayedTrack, false);
+      await service.playTrack(SCANNED);
+      assert.equal(service.hasPlayedTrack, true);
     });
 
-    it('seeks to the start while the track is still playing', async () => {
-      await service.playTrack(SCANNED);
-      player.calls = [];
-
-      await service.replay();
-
-      assert.deepEqual(player.calls, ['seek:0']);
-    });
-
-    it('queues the track again once the playlist has moved on', async () => {
-      await service.playTrack(SCANNED);
-      await player.skipToNext();
-      player.calls = [];
-
-      await service.replay();
-
-      assert.equal(player.current, SCANNED);
-      assert.deepEqual(player.calls, ['queue', 'next']);
+    it('stays false when playback failed', async () => {
+      player.activeDeviceId = null;
+      await assert.rejects(service.playTrack(SCANNED));
+      assert.equal(service.hasPlayedTrack, false);
     });
   });
 
   describe('togglePause', () => {
+    it('reports the play state', async () => {
+      assert.equal(await service.isPlaying(), true);
+      player.isPlaying = false;
+      assert.equal(await service.isPlaying(), false);
+    });
+
     it('pauses and resumes', async () => {
       assert.equal(await service.togglePause(), false);
       assert.equal(player.isPlaying, false);

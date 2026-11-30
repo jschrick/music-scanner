@@ -4,6 +4,13 @@
  * @module scanner/camera
  */
 
+/**
+ * Errors that occur when the camera was released a moment ago and the
+ * device has not finished closing yet (seen on Android when reopening quickly).
+ */
+const TRANSIENT_ERRORS = new Set(['NotReadableError', 'NotFoundError', 'AbortError']);
+const RETRY_DELAYS_MS = [300, 800];
+
 /** @type {MediaStreamConstraints} */
 const CONSTRAINTS = {
   audio: false,
@@ -39,7 +46,7 @@ export class Camera {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new DOMException('Camera API unavailable', 'NotSupportedError');
     }
-    this.#stream = await navigator.mediaDevices.getUserMedia(CONSTRAINTS);
+    this.#stream = await openWithRetry();
     this.#video.srcObject = this.#stream;
     await this.#video.play();
   }
@@ -50,4 +57,17 @@ export class Camera {
     this.#stream = null;
     this.#video.srcObject = null;
   }
+}
+
+/** @returns {Promise<MediaStream>} */
+async function openWithRetry() {
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(CONSTRAINTS);
+    } catch (error) {
+      if (!(error instanceof DOMException && TRANSIENT_ERRORS.has(error.name))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return navigator.mediaDevices.getUserMedia(CONSTRAINTS);
 }

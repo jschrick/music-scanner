@@ -2,37 +2,39 @@
  * All user-facing texts in one place. The UI is German because the players
  * are; code, comments and docs are English.
  *
+ * Adjust `event` to personalise the app for an occasion.
+ *
  * @module ui/strings
  */
 
 export const STRINGS = Object.freeze({
-  badges: {
-    done: 'Erledigt',
-    missing: 'Fehlt',
-    loggedIn: 'Angemeldet',
-    loggedOut: 'Nicht angemeldet',
-    noDevice: 'Automatisch',
+  event: {
+    /** Big number in the header. */
+    badge: '50',
+    title: 'Hitster',
+    tagline: 'Die Geburtstags-Edition',
   },
   settings: {
-    copied: 'Kopiert ✓',
-    copy: 'Kopieren',
-    resetConfirm: 'Client ID, Anmeldung und Gerät von diesem Gerät löschen?',
+    setupIntro: 'Gib die Client ID deiner Spotify-App ein. Sie bleibt nur auf diesem Gerät gespeichert.',
+    loginIntro: 'Fast geschafft – jetzt noch bei Spotify anmelden.',
+    connected: 'Mit Spotify verbunden',
+    resetConfirm: 'Abmelden und alle Daten von diesem Gerät löschen?',
     loggedOutNotice: 'Bitte melde dich (erneut) bei Spotify an.',
   },
   game: {
-    pause: 'Pause',
-    resume: 'Weiter',
-    noDevice: 'Kein Gerät aktiv',
     busy: 'Einen Moment …',
-    playing: 'läuft …',
     ok: 'OK',
     retry: 'Erneut versuchen',
     chooseDevice: 'Gerät wählen',
     toSettings: 'Zu den Einstellungen',
+    playingTitle: 'Läuft …',
+    pausedTitle: 'Pausiert',
+    playingPrompt: 'Aus welchem Jahr ist der Song?',
+    pause: 'Pause',
+    resume: 'Weiter',
   },
   devices: {
-    introManual: 'Auf welchem Gerät soll die Musik laufen?',
-    introNoActive: 'Gerade ist kein Spotify-Gerät aktiv. Wähle eins aus, dann geht es direkt los.',
+    intro: 'Gerade ist kein Spotify-Gerät aktiv. Wähle eins aus, dann geht es direkt los.',
     loading: 'Suche Geräte …',
     empty: 'Kein Gerät gefunden. Öffne Spotify auf dem Gerät, das spielen soll, und tippe auf „Aktualisieren“.',
     active: 'aktiv',

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0f14">
+  <meta name="theme-color" content="#140f1f">
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
-  <title>Hitster Scanner</title>
+  <title>Hitster</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
@@ -18,8 +18,8 @@
   <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="icon-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
     <symbol id="icon-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
-    <symbol id="icon-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="icon-speaker" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="14" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7.5" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="icon-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
     <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.4A7.5 7.5 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.4h4l.4-2.4a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4-2-1.6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="icon-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1.4" fill="currentColor"/></symbol>
@@ -28,115 +28,103 @@
   <!-- ───────────────────────── Settings ───────────────────────── -->
   <section id="settings-screen" class="screen settings" hidden aria-labelledby="settings-title">
     <div class="settings__inner">
-      <header class="settings__header">
-        <img class="settings__logo" src="assets/icons/icon.svg" alt="" width="56" height="56">
-        <div>
-          <h1 id="settings-title">Hitster Scanner</h1>
-          <p class="muted">Einrichtung – nur einmal nötig</p>
-        </div>
+      <header class="hero">
+        <span class="hero__badge" data-ref="event-badge" aria-hidden="true"></span>
+        <h1 id="settings-title" class="hero__title" data-ref="event-title"></h1>
+        <p class="hero__tagline" data-ref="event-tagline"></p>
       </header>
 
-      <p class="notice" data-ref="notice" role="status" hidden></p>
+      <div class="card">
+        <p class="notice" data-ref="notice" role="status" hidden></p>
 
-      <ol class="steps">
-        <li class="step" data-ref="step-client">
-          <div class="step__head">
-            <h2>Spotify-App</h2>
-            <span class="badge" data-ref="client-badge"></span>
-          </div>
-          <p class="muted">Die <strong>Client ID</strong> deiner App aus dem Spotify Developer Dashboard. Sie wird nur auf diesem Gerät gespeichert.</p>
-          <form class="field-row" data-ref="client-form" novalidate>
-            <label class="visually-hidden" for="client-id">Client ID</label>
-            <input id="client-id" class="input input--mono" data-ref="client-input" type="text"
-                   inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false"
-                   maxlength="32" placeholder="32 Zeichen, z. B. 1a2b3c…">
-            <button class="button" type="submit">Speichern</button>
-          </form>
+        <!-- State: no Client ID yet -->
+        <form class="panel" data-ref="panel-setup" novalidate hidden>
+          <p class="muted" data-ref="setup-intro"></p>
+          <label class="visually-hidden" for="client-id">Client ID</label>
+          <input id="client-id" class="input input--mono" data-ref="client-input" type="text"
+                 autocomplete="off" autocapitalize="off" spellcheck="false"
+                 maxlength="32" placeholder="Client ID (32 Zeichen)">
           <p class="field-error" data-ref="client-error" hidden>Das sieht nicht nach einer Client ID aus (32 Zeichen, 0–9 und a–f).</p>
-        </li>
+          <button class="button button--primary button--xl" type="submit">Mit Spotify verbinden</button>
+        </form>
 
-        <li class="step">
-          <div class="step__head"><h2>Redirect-URI</h2></div>
-          <p class="muted">Genau diese Adresse im Dashboard unter <em>Redirect URIs</em> eintragen.</p>
-          <div class="field-row">
-            <code class="input input--mono input--readonly" data-ref="redirect-uri"></code>
-            <button class="button button--secondary" type="button" data-ref="copy-redirect">Kopieren</button>
-          </div>
-        </li>
+        <!-- State: Client ID known, not logged in -->
+        <div class="panel" data-ref="panel-login" hidden>
+          <p class="muted" data-ref="login-intro"></p>
+          <button class="button button--primary button--xl" type="button" data-ref="login">Mit Spotify anmelden</button>
+          <button class="link-button" type="button" data-ref="change-client">Andere Client ID verwenden</button>
+        </div>
 
-        <li class="step">
-          <div class="step__head">
-            <h2>Spotify-Konto</h2>
-            <span class="badge" data-ref="account-badge"></span>
-          </div>
-          <p class="muted">Zum Steuern der Wiedergabe ist Spotify Premium nötig.</p>
-          <div class="button-row">
-            <button class="button" type="button" data-ref="login">Mit Spotify anmelden</button>
-            <button class="button button--secondary" type="button" data-ref="logout">Abmelden</button>
-          </div>
-        </li>
-
-        <li class="step">
-          <div class="step__head">
-            <h2>Wiedergabegerät</h2>
-            <span class="badge" data-ref="device-badge"></span>
-          </div>
-          <p class="muted">Optional. Öffne Spotify auf dem Gerät, das spielen soll (z. B. Lautsprecher), damit es in der Liste erscheint.</p>
-          <div class="button-row">
-            <button class="button button--secondary" type="button" data-ref="choose-device">Gerät wählen</button>
-          </div>
-        </li>
-      </ol>
-
-      <footer class="settings__footer">
-        <button class="button button--primary button--xl" type="button" data-ref="start">
-          <svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>
-          Spiel starten
-        </button>
-        <button class="link-button" type="button" data-ref="reset">Alle Daten auf diesem Gerät löschen</button>
-      </footer>
+        <!-- State: ready to play -->
+        <div class="panel" data-ref="panel-ready" hidden>
+          <p class="status-ok">
+            <svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg>
+            <span data-ref="connected-label"></span>
+          </p>
+          <button class="button button--primary button--xl" type="button" data-ref="start">
+            <svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>
+            Spiel starten
+          </button>
+          <button class="link-button" type="button" data-ref="logout">Abmelden</button>
+        </div>
+      </div>
     </div>
   </section>
 
   <!-- ─────────────────────────── Game ─────────────────────────── -->
   <section id="game-screen" class="screen game" hidden aria-label="Spiel">
-    <video class="game__video" data-ref="video" playsinline muted autoplay></video>
 
-    <div class="game__viewfinder" aria-hidden="true"><span></span></div>
-    <p class="game__hint" data-ref="hint">Karte in den Rahmen halten</p>
+    <!-- Camera: only open while scanning -->
+    <div class="view camera-view" data-ref="camera-view" hidden>
+      <video class="camera-view__video" data-ref="video" playsinline muted autoplay></video>
+      <div class="camera-view__viewfinder" aria-hidden="true"><span></span></div>
+      <p class="camera-view__hint">Karte in den Rahmen halten</p>
+      <header class="topbar">
+        <button class="icon-button" type="button" data-ref="close-camera" aria-label="Kamera schließen">
+          <svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+        <button class="icon-button topbar__end" type="button" data-ref="camera-settings" aria-label="Einstellungen">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
+        </button>
+      </header>
+    </div>
 
-    <header class="game__topbar">
-      <span class="chip" data-ref="device-chip">
-        <svg class="icon" aria-hidden="true"><use href="#icon-speaker"/></svg>
-        <span data-ref="device-name">Kein Gerät</span>
-      </span>
-      <button class="icon-button" type="button" data-ref="open-settings" aria-label="Einstellungen">
-        <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
-      </button>
-    </header>
+    <!-- Now playing: never shows what is playing -->
+    <div class="view playing-view" data-ref="playing-view" hidden>
+      <canvas class="confetti" data-ref="confetti" aria-hidden="true"></canvas>
+      <header class="topbar">
+        <span class="topbar__brand" data-ref="brand"></span>
+        <button class="icon-button topbar__end" type="button" data-ref="playing-settings" aria-label="Einstellungen">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
+        </button>
+      </header>
 
-    <nav class="game__controls" aria-label="Wiedergabe">
-      <button class="control" type="button" data-ref="toggle-pause">
-        <svg class="icon" aria-hidden="true"><use data-ref="toggle-pause-icon" href="#icon-pause"/></svg>
-        <span data-ref="toggle-pause-label">Pause</span>
-      </button>
-      <button class="control" type="button" data-ref="replay" disabled>
-        <svg class="icon" aria-hidden="true"><use href="#icon-replay"/></svg>
-        <span>Nochmal</span>
-      </button>
-      <button class="control" type="button" data-ref="choose-device">
-        <svg class="icon" aria-hidden="true"><use href="#icon-speaker"/></svg>
-        <span>Gerät</span>
-      </button>
-    </nav>
+      <div class="playing-view__stage">
+        <div class="disc" data-ref="disc" aria-hidden="true">
+          <div class="disc__label" data-ref="disc-label"></div>
+        </div>
+        <h2 class="playing-view__title" data-ref="playing-title" aria-live="polite"></h2>
+        <p class="playing-view__prompt" data-ref="playing-prompt"></p>
+      </div>
 
-    <!-- Full-screen feedback: busy / playing / error -->
+      <nav class="playing-view__actions" aria-label="Steuerung">
+        <button class="button button--secondary button--xl" type="button" data-ref="toggle-pause">
+          <svg class="icon" aria-hidden="true"><use data-ref="toggle-pause-icon" href="#icon-pause"/></svg>
+          <span data-ref="toggle-pause-label">Pause</span>
+        </button>
+        <button class="button button--primary button--xl" type="button" data-ref="open-camera">
+          <svg class="icon" aria-hidden="true"><use href="#icon-scan"/></svg>
+          Nächste Karte scannen
+        </button>
+      </nav>
+    </div>
+
+    <!-- Feedback on top of either view: busy / error -->
     <div class="overlay" data-ref="overlay" data-state="hidden" role="status" aria-live="assertive">
       <div class="overlay__body">
         <div class="overlay__visual" aria-hidden="true">
           <span class="spinner"></span>
-          <svg class="icon overlay__icon overlay__icon--playing"><use href="#icon-play"/></svg>
-          <svg class="icon overlay__icon overlay__icon--error"><use href="#icon-alert"/></svg>
+          <svg class="icon overlay__icon"><use href="#icon-alert"/></svg>
         </div>
         <p class="overlay__title" data-ref="overlay-title"></p>
         <p class="overlay__text" data-ref="overlay-text"></p>
@@ -145,13 +133,13 @@
     </div>
   </section>
 
-  <!-- ─────────────────────── Device picker ────────────────────── -->
+  <!-- ───────────── Device picker (only when no device is active) ───────────── -->
   <dialog class="sheet" id="device-dialog" aria-labelledby="device-dialog-title">
     <form method="dialog" class="sheet__inner">
       <h2 id="device-dialog-title">Wiedergabegerät wählen</h2>
       <p class="muted" data-ref="intro"></p>
       <ul class="device-list" data-ref="list" aria-live="polite"></ul>
-      <div class="button-row button-row--end">
+      <div class="button-row">
         <button class="button button--secondary" type="button" data-ref="refresh">Aktualisieren</button>
         <button class="button button--secondary" value="cancel">Abbrechen</button>
       </div>

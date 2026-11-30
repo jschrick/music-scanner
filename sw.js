@@ -7,7 +7,7 @@
  * without a manual version bump; the cache only matters when offline.
  */
 
-const CACHE = 'hitster-scanner-v1';
+const CACHE = 'hitster-scanner-v2';
 
 const APP_SHELL = [
   './',
@@ -30,6 +30,7 @@ const APP_SHELL = [
   './src/spotify/player-api.js',
   './src/storage/json-store.js',
   './src/storage/settings-store.js',
+  './src/ui/confetti.js',
   './src/ui/device-picker.js',
   './src/ui/dom.js',
   './src/ui/error-messages.js',

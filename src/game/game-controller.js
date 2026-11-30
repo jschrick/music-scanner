@@ -1,14 +1,16 @@
 /**
- * Game flow: scan → validate → play → confirm → scan again.
+ * Game flow:
  *
- * Coordinates scanner, playback service and view. Knows nothing about DOM
- * details (that is the view's job) or HTTP (that is the playback service's).
+ *   camera ──scan──► play track ──► "now playing" view ──tap "scan next"──► camera
+ *
+ * The camera only runs while the camera view is visible; after a successful
+ * scan it is released so the tablet can lie on the table showing the
+ * "now playing" stage. Coordinates scanner, playback service and view, but
+ * knows nothing about DOM details or HTTP.
  *
  * @module game/game-controller
  */
 
-import { SCAN } from '../config.js';
-import { sleep as defaultSleep } from '../core/async.js';
 import { parseTrackId } from '../core/track-id.js';
 import { AuthRequiredError, NoActiveDeviceError } from '../spotify/errors.js';
 import { describeError } from '../ui/error-messages.js';
@@ -19,17 +21,18 @@ import { STRINGS } from '../ui/strings.js';
 /** @typedef {import('../scanner/camera.js').Camera} Camera */
 /** @typedef {import('../scanner/qr-scanner.js').QrScanner} QrScanner */
 /** @typedef {import('../core/scan-gate.js').ScanGate} ScanGate */
-/** @typedef {import('../storage/settings-store.js').SettingsStore} SettingsStore */
 /** @typedef {import('./playback-service.js').PlaybackService} PlaybackService */
+/** @typedef {'camera' | 'playing'} Mode */
 
 const INVALID_CODE_DISPLAY_MS = 2_500;
+const VIBRATION_PATTERN_MS = [80, 60, 120];
+
 /** Button label for each follow-up an error can offer. */
 const ACTION_LABELS = {
   'choose-device': STRINGS.game.chooseDevice,
   settings: STRINGS.game.toSettings,
   'retry-camera': STRINGS.game.retry,
 };
-const VIBRATION_PATTERN_MS = 120;
 
 export class GameController {
   #view;
@@ -37,11 +40,11 @@ export class GameController {
   #scanner;
   #gate;
   #playback;
-  #settings;
   #devicePicker;
   #onOpenSettings;
-  #sleep;
   #active = false;
+  /** @type {Mode} */
+  #mode = 'camera';
   /** Serialises user actions so scans and button taps never interleave. */
   #busy = false;
   /** @type {WakeLockSentinel | null} */
@@ -54,48 +57,61 @@ export class GameController {
    * @param {QrScanner} deps.scanner
    * @param {ScanGate} deps.gate
    * @param {PlaybackService} deps.playback
-   * @param {SettingsStore} deps.settings
    * @param {DevicePicker} deps.devicePicker
    * @param {(notice?: string) => void} deps.onOpenSettings
-   * @param {(ms: number) => Promise<void>} [deps.sleep]
    */
-  constructor({ view, camera, scanner, gate, playback, settings, devicePicker, onOpenSettings, sleep = defaultSleep }) {
+  constructor({ view, camera, scanner, gate, playback, devicePicker, onOpenSettings }) {
     this.#view = view;
     this.#camera = camera;
     this.#scanner = scanner;
     this.#gate = gate;
     this.#playback = playback;
-    this.#settings = settings;
     this.#devicePicker = devicePicker;
     this.#onOpenSettings = onOpenSettings;
-    this.#sleep = sleep;
 
     view.bind({
+      onOpenCamera: () => void this.#enterCameraMode(),
+      onCloseCamera: () => void this.#enterPlayingMode({ celebrate: false }),
       onTogglePause: () => this.#runExclusive(() => this.#togglePause()),
-      onReplay: () => this.#runExclusive(() => this.#replay()),
-      onChooseDevice: () => this.#runExclusive(async () => void (await this.#chooseDevice('manual'))),
       onOpenSettings: () => this.#onOpenSettings(),
     });
     document.addEventListener('visibilitychange', () => this.#onVisibilityChange());
   }
 
-  /** Shows the game screen and starts camera and scanning. */
+  /**
+   * Shows the game screen. Opens the camera, unless a song is already
+   * running from earlier in this session.
+   */
   async start() {
     if (this.#active) return;
     this.#active = true;
-    this.#view.setDeviceName(this.#settings.getDevice()?.name ?? null);
-    this.#view.setReplayEnabled(this.#playback.hasLastTrack);
-    this.#view.setPlaying(null);
     this.#view.show();
-    void this.#refreshStatus();
-    await this.#startScanning();
+    await this.#acquireWakeLock();
+    if (this.#playback.hasPlayedTrack) await this.#enterPlayingMode({ celebrate: false });
+    else await this.#enterCameraMode();
   }
 
-  /** Stops scanning and releases camera and wake lock. */
+  /** Hides the game and releases camera and wake lock. */
   stop() {
     this.#active = false;
     this.#stopScanning();
+    void this.#wakeLock?.release();
+    this.#wakeLock = null;
     this.#view.hide();
+  }
+
+  async #enterCameraMode() {
+    this.#mode = 'camera';
+    this.#view.showCamera({ canClose: this.#playback.hasPlayedTrack });
+    await this.#startScanning();
+  }
+
+  /** @param {{ celebrate: boolean }} options */
+  async #enterPlayingMode({ celebrate }) {
+    this.#mode = 'playing';
+    this.#stopScanning();
+    this.#view.showPlaying({ celebrate });
+    await this.#refreshPlayState();
   }
 
   async #startScanning() {
@@ -106,22 +122,17 @@ export class GameController {
       if (this.#active) await this.#reportError(error);
       return;
     }
-    // The user may have left the game while the camera permission prompt was open.
-    if (!this.#active || document.hidden) {
+    // The user may have navigated away while the camera permission prompt was open.
+    if (!this.#active || this.#mode !== 'camera' || document.hidden) {
       this.#camera.stop();
       return;
     }
     this.#scanner.start((payload) => this.#onScan(payload));
-    this.#view.setScanning(true);
-    await this.#acquireWakeLock();
   }
 
   #stopScanning() {
     this.#scanner.stop();
     this.#camera.stop();
-    this.#view.setScanning(false);
-    void this.#wakeLock?.release();
-    this.#wakeLock = null;
   }
 
   /** @param {string} payload */
@@ -141,36 +152,14 @@ export class GameController {
     this.#view.showBusy();
     await this.#withDevicePrompt(() => this.#playback.playTrack(trackId));
     navigator.vibrate?.(VIBRATION_PATTERN_MS);
-    this.#view.setReplayEnabled(true);
-    this.#view.setPlaying(true);
-    this.#view.showPlaying();
-    // The service may have activated the remembered device on the way.
-    await Promise.all([this.#sleep(SCAN.cooldownMs), this.#refreshStatus()]);
     this.#view.hideOverlay();
+    this.#view.setPlaying(true);
+    await this.#enterPlayingMode({ celebrate: true });
   }
 
   async #togglePause() {
     const isPlaying = await this.#withDevicePrompt(() => this.#playback.togglePause());
     this.#view.setPlaying(isPlaying);
-  }
-
-  async #replay() {
-    this.#view.showBusy();
-    await this.#withDevicePrompt(() => this.#playback.replay());
-    this.#view.setPlaying(true);
-    this.#view.hideOverlay();
-  }
-
-  /**
-   * @param {'manual' | 'no-active-device'} reason
-   * @returns {Promise<boolean>} Whether a device was chosen.
-   */
-  async #chooseDevice(reason) {
-    const device = await this.#devicePicker.pick({ reason });
-    if (!device) return false;
-    await this.#playback.selectDevice(device);
-    this.#view.setDeviceName(device.name);
-    return true;
   }
 
   /**
@@ -186,8 +175,10 @@ export class GameController {
     } catch (error) {
       if (!(error instanceof NoActiveDeviceError)) throw error;
       this.#view.hideOverlay();
-      if (!(await this.#chooseDevice('no-active-device'))) throw error;
+      const device = await this.#devicePicker.pick();
+      if (!device) throw error;
       this.#view.showBusy();
+      await this.#playback.selectDevice(device);
       return operation();
     }
   }
@@ -224,22 +215,22 @@ export class GameController {
     const result = await this.#view.showError({ title: message.title, text: message.text, actionLabel });
     if (result !== 'action') return;
 
-    if (message.action === 'settings') this.#onOpenSettings();
-    else if (message.action === 'retry-camera') await this.#startScanning();
-    else if (message.action === 'choose-device') await this.#chooseDevice('manual').catch((e) => this.#reportError(e));
+    if (message.action === 'settings') {
+      this.#onOpenSettings();
+    } else if (message.action === 'retry-camera') {
+      await this.#startScanning();
+    } else if (message.action === 'choose-device') {
+      const device = await this.#devicePicker.pick();
+      if (device) await this.#playback.selectDevice(device).catch((e) => this.#reportError(e));
+    }
   }
 
-  /**
-   * Shows which device is active and whether it plays. Best effort: the
-   * indicator is informational, so failures are ignored.
-   */
-  async #refreshStatus() {
+  /** Syncs the pause button with Spotify. Best effort; failures keep the current display. */
+  async #refreshPlayState() {
     try {
-      const status = await this.#playback.getStatus();
-      this.#view.setDeviceName(status.deviceName);
-      this.#view.setPlaying(status.deviceName ? status.isPlaying : null);
+      this.#view.setPlaying(await this.#playback.isPlaying());
     } catch {
-      // Keep whatever is displayed.
+      this.#view.setPlaying(null);
     }
   }
 
@@ -253,12 +244,13 @@ export class GameController {
 
   #onVisibilityChange() {
     if (!this.#active) return;
-    // Release the camera in the background and re-acquire it when the app returns.
     if (document.hidden) {
       this.#stopScanning();
-    } else {
-      void this.#refreshStatus();
-      void this.#startScanning();
+      return;
     }
+    // The wake lock is released automatically when the page is hidden.
+    void this.#acquireWakeLock();
+    if (this.#mode === 'camera') void this.#startScanning();
+    else void this.#refreshPlayState();
   }
 }

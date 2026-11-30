@@ -1,25 +1,37 @@
 /**
- * Game screen view: camera feed, controls and full-screen feedback overlay.
+ * Game screen view with two modes:
  *
- * Purely presentational. It renders state it is given and reports user
- * intents through callbacks; all decisions live in the GameController.
+ * - **camera**  – live camera with a viewfinder, open only while scanning
+ * - **playing** – a "now playing" stage (never the actual song) with pause
+ *                 and "scan next card" buttons
+ *
+ * plus a busy/error overlay on top of either. Purely presentational: it
+ * renders what it is told and reports user intents through callbacks.
  *
  * @module ui/game-view
  */
 
+import { Confetti } from './confetti.js';
 import { collectRefs, setVisible } from './dom.js';
 import { STRINGS } from './strings.js';
 
 const REFS = /** @type {const} */ ([
+  'camera-view',
   'video',
-  'hint',
-  'device-name',
-  'open-settings',
+  'close-camera',
+  'camera-settings',
+  'playing-view',
+  'confetti',
+  'brand',
+  'playing-settings',
+  'disc',
+  'disc-label',
+  'playing-title',
+  'playing-prompt',
   'toggle-pause',
   'toggle-pause-icon',
   'toggle-pause-label',
-  'replay',
-  'choose-device',
+  'open-camera',
   'overlay',
   'overlay-title',
   'overlay-text',
@@ -28,9 +40,9 @@ const REFS = /** @type {const} */ ([
 
 /**
  * @typedef {object} GameIntents
+ * @property {() => void} onOpenCamera
+ * @property {() => void} onCloseCamera
  * @property {() => void} onTogglePause
- * @property {() => void} onReplay
- * @property {() => void} onChooseDevice
  * @property {() => void} onOpenSettings
  */
 
@@ -47,6 +59,7 @@ const REFS = /** @type {const} */ ([
 export class GameView {
   #root;
   #refs;
+  #confetti;
   /** @type {((result: OverlayResult) => void) | null} */
   #resolveOverlay = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -56,6 +69,11 @@ export class GameView {
   constructor(root) {
     this.#root = root;
     this.#refs = collectRefs(root, REFS);
+    this.#confetti = new Confetti(/** @type {HTMLCanvasElement} */ (this.#refs.confetti));
+
+    this.#refs.brand.textContent = `${STRINGS.event.badge} · ${STRINGS.event.title}`;
+    this.#refs['disc-label'].textContent = STRINGS.event.badge;
+    this.#refs['playing-prompt'].textContent = STRINGS.game.playingPrompt;
 
     this.#refs['overlay-action'].addEventListener('click', (event) => {
       event.stopPropagation();
@@ -72,10 +90,12 @@ export class GameView {
 
   /** @param {GameIntents} intents */
   bind(intents) {
-    this.#refs['toggle-pause'].addEventListener('click', intents.onTogglePause);
-    this.#refs.replay.addEventListener('click', intents.onReplay);
-    this.#refs['choose-device'].addEventListener('click', intents.onChooseDevice);
-    this.#refs['open-settings'].addEventListener('click', intents.onOpenSettings);
+    const refs = this.#refs;
+    refs['open-camera'].addEventListener('click', intents.onOpenCamera);
+    refs['close-camera'].addEventListener('click', intents.onCloseCamera);
+    refs['toggle-pause'].addEventListener('click', intents.onTogglePause);
+    refs['camera-settings'].addEventListener('click', intents.onOpenSettings);
+    refs['playing-settings'].addEventListener('click', intents.onOpenSettings);
   }
 
   show() {
@@ -84,37 +104,43 @@ export class GameView {
 
   hide() {
     this.hideOverlay();
+    this.#confetti.clear();
     this.#root.hidden = true;
   }
 
-  /** @param {string | null} name */
-  setDeviceName(name) {
-    this.#refs['device-name'].textContent = name ?? STRINGS.game.noDevice;
+  /**
+   * @param {object} options
+   * @param {boolean} options.canClose Whether there is a "now playing" view to return to.
+   */
+  showCamera({ canClose }) {
+    this.#confetti.clear();
+    setVisible(this.#refs['close-camera'], canClose);
+    setVisible(this.#refs['playing-view'], false);
+    setVisible(this.#refs['camera-view'], true);
   }
 
-  /** @param {boolean | null} isPlaying `null` if unknown. */
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.celebrate] Fire confetti, e.g. right after a successful scan.
+   */
+  showPlaying({ celebrate = false } = {}) {
+    setVisible(this.#refs['camera-view'], false);
+    setVisible(this.#refs['playing-view'], true);
+    if (celebrate) this.#confetti.burst();
+  }
+
+  /** @param {boolean | null} isPlaying `null` if unknown; treated like playing. */
   setPlaying(isPlaying) {
-    const showResume = isPlaying === false;
-    this.#refs['toggle-pause-icon'].setAttribute('href', showResume ? '#icon-play' : '#icon-pause');
-    this.#refs['toggle-pause-label'].textContent = showResume ? STRINGS.game.resume : STRINGS.game.pause;
-  }
-
-  /** @param {boolean} enabled */
-  setReplayEnabled(enabled) {
-    /** @type {HTMLButtonElement} */ (this.#refs.replay).disabled = !enabled;
-  }
-
-  /** @param {boolean} scanning Whether the camera hint should be visible. */
-  setScanning(scanning) {
-    setVisible(this.#refs.hint, scanning);
+    const paused = isPlaying === false;
+    const refs = this.#refs;
+    refs['playing-title'].textContent = paused ? STRINGS.game.pausedTitle : STRINGS.game.playingTitle;
+    refs['toggle-pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
+    refs['toggle-pause-label'].textContent = paused ? STRINGS.game.resume : STRINGS.game.pause;
+    refs.disc.dataset.paused = String(paused);
   }
 
   showBusy() {
     this.#showOverlay('busy', STRINGS.game.busy, '');
-  }
-
-  showPlaying() {
-    this.#showOverlay('playing', STRINGS.game.playing, '');
   }
 
   /**
@@ -137,7 +163,7 @@ export class GameView {
   }
 
   /**
-   * @param {'busy' | 'playing' | 'error'} state
+   * @param {'busy' | 'error'} state
    * @param {string} title
    * @param {string} text
    * @param {string} [actionLabel]

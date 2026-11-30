@@ -24,12 +24,6 @@
  * @property {boolean} isPlaying
  */
 
-/**
- * @typedef {object} PlayerStatus
- * @property {boolean} isPlaying
- * @property {string | null} deviceName Name of the active device, `null` if none is active.
- */
-
 export class PlayerApi {
   #client;
 
@@ -64,17 +58,6 @@ export class PlayerApi {
     };
   }
 
-  /**
-   * @returns {Promise<PlayerStatus>} Active device and play state, without any track data.
-   */
-  async getStatus() {
-    const json = await this.#client.request('GET', '/me/player');
-    return {
-      isPlaying: Boolean(json?.is_playing),
-      deviceName: json?.device?.name ?? null,
-    };
-  }
-
   /** @returns {Promise<Device[]>} */
   async getDevices() {
     const json = await this.#client.request('GET', '/me/player/devices');
@@ -106,10 +89,5 @@ export class PlayerApi {
   /** Resumes the current context where it was paused. */
   async resume() {
     await this.#client.request('PUT', '/me/player/play');
-  }
-
-  /** @param {number} positionMs */
-  async seek(positionMs) {
-    await this.#client.request('PUT', '/me/player/seek', { query: { position_ms: positionMs } });
   }
 }
