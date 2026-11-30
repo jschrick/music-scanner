@@ -1,0 +1,58 @@
+/**
+ * Translates thrown errors into messages for the players.
+ *
+ * @module ui/error-messages
+ */
+
+import {
+  AuthRequiredError,
+  NoActiveDeviceError,
+  PremiumRequiredError,
+  RateLimitedError,
+  SpotifyApiError,
+  TrackNotReachedError,
+} from '../spotify/errors.js';
+import { STRINGS } from './strings.js';
+
+/**
+ * @typedef {'choose-device' | 'settings' | 'retry-camera' | null} ErrorAction
+ */
+
+/**
+ * @typedef {object} UserMessage
+ * @property {string} title
+ * @property {string} text
+ * @property {ErrorAction} action Follow-up the UI should offer, if any.
+ */
+
+/**
+ * @param {unknown} error
+ * @returns {UserMessage}
+ */
+export function describeError(error) {
+  const { errors } = STRINGS;
+  if (error instanceof NoActiveDeviceError) return { ...errors.noDevice, action: 'choose-device' };
+  if (error instanceof PremiumRequiredError) return { ...errors.premium, action: null };
+  if (error instanceof RateLimitedError) return { ...errors.rateLimited, action: null };
+  if (error instanceof AuthRequiredError) return { ...errors.auth, action: 'settings' };
+  if (error instanceof TrackNotReachedError) return { ...errors.notReached, action: null };
+  if (error instanceof SpotifyApiError && error.status === 403) return { ...errors.forbidden, action: 'settings' };
+  // fetch() rejects with a TypeError when the network is unreachable.
+  if (error instanceof TypeError) return { ...errors.network, action: null };
+  if (error instanceof DOMException) return describeCameraError(error);
+  return { ...errors.unknown, action: null };
+}
+
+/** @param {DOMException} error */
+function describeCameraError(error) {
+  const { errors } = STRINGS;
+  switch (error.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return { ...errors.cameraDenied, action: /** @type {ErrorAction} */ ('retry-camera') };
+    case 'NotSupportedError':
+      return { ...errors.unsupported, action: null };
+    default:
+      return { ...errors.cameraUnavailable, action: /** @type {ErrorAction} */ ('retry-camera') };
+  }
+}

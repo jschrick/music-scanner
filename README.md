@@ -1,55 +1,183 @@
-# Music Scanner App
+# Hitster Scanner
 
-Eine kleine, statische Web-App fuer Android-Tablets. Sie liest QR-Codes mit Spotify-Track-Links mit der Kamera und startet den gefundenen Track, ohne Titel, Interpret oder Cover anzuzeigen. Die App hat kein Backend und keinen Build-Schritt.
+A small, dependency-free Progressive Web App for a home-made music quiz in the
+style of *Hitster*. Each song card carries a QR code with a Spotify track
+link. Point a tablet at a card and the song starts **immediately** on your
+Spotify speaker. **Title, artist and cover are never shown**, so the guessing
+stays fair. When the song ends, the playlist that was running before simply
+continues.
 
-## Voraussetzungen und wichtige Spotify-Hinweise
+- Static HTML/CSS/ES modules. No backend, no build step, hosted on GitHub Pages.
+- Spotify login via **Authorization Code Flow with PKCE**: no client secret
+  anywhere, and the Client ID is entered on the device, not committed to code.
+- Native **`BarcodeDetector`** API for QR scanning (Chrome on Android), no third-party libraries.
+- Installable PWA with a full-screen, dark, touch-first UI.
+- Unit tests for all logic that does not need a browser (`node --test`, zero dependencies).
 
-- Die Spotify Web API verlangt fuer die Player-Steuerung und das Hinzufuegen zur Warteschlange Spotify Premium.
-- Laut aktueller Spotify-Dokumentation (Stand November 2026) benoetigen Development-Mode-Apps ein aktives Premium-Abo fuer den App-Eigentuemer. Pro App koennen bis zu 5 Spotify-Konten zugelassen werden; jedes Konto muss in der App-Allowlist stehen. Das ist fuer eine private Geburtstags-App gedacht, nicht fuer eine oeffentliche App.
-- Die Redirect-URI muss exakt mit der registrierten URI uebereinstimmen und HTTPS verwenden. `localhost` ist nicht erlaubt. GitHub Pages stellt HTTPS bereit.
-- Gescant wird ausschliesslich mit der nativen `BarcodeDetector`-API. Es gibt keinen JavaScript-Fallback; nutze einen aktuellen Android-Chrome, der `BarcodeDetector` mit QR-Codes unterstuetzt.
-- Spotify dokumentiert, dass die Ausfuehrungsreihenfolge von Queue- und Player-Aufrufen nicht garantiert ist. Die App reiht den Track genau einmal ein, sendet genau einen `next`-Befehl und prueft danach bis zu dreimal (ohne weitere Spruenge) die laufende Track-ID. Ein QR-Code, der vor der Kamera liegen bleibt, loest nicht wiederholt aus; er wird erst nach mindestens fuenf Sekunden ohne Erkennung erneut akzeptiert. Waehle ein aktives Spotify-Wiedergabegeraet; bei fehlendem aktiven Geraet kann eines aus der Geraeteliste ausgewaehlt werden. Spotify- oder Netzwerkfehler koennen eine Wiedergabe trotzdem verhindern.
-- Die Client-ID ist keine geheime Zugangsinformation, wird hier aber beim ersten Start in der App eingegeben und nur lokal im Browser gespeichert. Es ist kein Client Secret erforderlich.
+---
 
-## 1. GitHub Pages einrichten
+## How it works
 
-1. Erstelle ein **oeffentliches** GitHub-Repository.
-2. Lade die Dateien aus diesem Ordner direkt ins Repository-Root hoch: `index.html`, `app.js`, `config.js`, `style.css`, `manifest.json`, `icon.png`, `sw.js` und `README.md`.
-3. Oeffne **Settings → Pages**.
-4. Waehle **Deploy from a branch**, Branch **main** und Ordner **/(root)** und speichere.
-5. Warte, bis GitHub Pages die Seite veroeffentlicht hat. Die URL sieht beispielsweise so aus: `https://DEIN-NAME.github.io/DEIN-REPO/`.
+```
+QR payload ──► parseTrackId ──► ScanGate (5 s de-dupe) ──► PlaybackService
+                                                             │
+          POST /me/player/queue?uri=spotify:track:<id>  ◄────┤ 1. queue the track
+          POST /me/player/next                          ◄────┤ 2. skip to it
+          GET  /me/player/currently-playing             ◄────┤ 3. verify; if another queued
+                                                             │    track came first, skip again
+                                                             │    (max. 3 attempts)
+```
 
-## 2. Spotify-App einrichten
+The scanned song is queued instead of replacing the playback context.
+Spotify therefore returns to your playlist afterwards. Spotify responses are
+reduced to IDs and flags in `player-api.js`, so track metadata never reaches
+the UI or a log.
 
-1. Melde dich beim [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) an und erstelle eine App.
-2. Waehle **Web API** als verwendete API.
-3. Trage unter den App-Einstellungen als Redirect-URI die genaue GitHub-Pages-URL ein, z. B. `https://DEIN-NAME.github.io/DEIN-REPO/`. Achte auf den abschliessenden Schraegstrich, falls er in der angezeigten App-URL steht.
-4. Fuege das Spotify-Konto, mit dem die App verwendet wird, unter **User Management** bzw. in der App-Allowlist (**Users and Access**) hinzu.
-5. Kopiere die **Client ID**. Kein Client Secret in die Webseite eintragen.
+Error handling:
 
-## 3. Auf dem Tablet starten
+| Situation | Behaviour |
+|---|---|
+| No active device (`404 NO_ACTIVE_DEVICE`) | Re-activates the remembered device. If that is offline, shows a device picker, then retries. |
+| `403 PREMIUM_REQUIRED` | Clear message that Spotify Premium is required. |
+| Other `403` | Hint to check *User Management* in the developer dashboard. |
+| `429` | Waits for `Retry-After` (up to 30 s, 2 retries), then shows a message. |
+| `401` | Refreshes the token once and retries transparently. |
+| Same QR code within 5 s | Ignored. |
 
-1. Oeffne die GitHub-Pages-URL in Chrome auf dem Android-Tablet.
-2. Gib die Client ID ein und tippe auf **Speichern und anmelden**. Die App zeigt die Redirect-URI an; bei Bedarf kannst du sie dort kopieren.
-3. Melde dich bei Spotify an und erteile die angefragten Berechtigungen.
-4. Erlaube den Kamerazugriff. Spotify muss auf einem aktiven Geraet angemeldet sein; falls die App nach einem Geraet fragt, tippe eines in der Liste an.
-5. Waehle in Chrome **Zum Startbildschirm hinzufuegen**. Die App-Dateien koennen danach aus dem Service Worker geladen werden; Spotify-API-Antworten werden nicht gecacht.
+## Project structure
 
-## Nutzung
+```
+index.html               Markup for both screens and the device picker
+manifest.webmanifest     PWA manifest
+sw.js                    Service worker (app shell only, never caches Spotify)
+src/
+  main.js                Composition root and hash router (#settings / #play)
+  config.js              Constants; intentionally free of credentials
+  core/                  Pure logic: track-ID parsing, scan de-duplication
+  spotify/               PKCE auth, HTTP client, typed player endpoints, errors
+  game/                  PlaybackService (queue/skip/verify), GameController (flow)
+  scanner/               Camera (getUserMedia) and QR detection loop
+  storage/               Namespaced localStorage persistence, settings
+  ui/                    Views: settings screen, game view, device picker, strings
+tests/                   node:test unit tests
+tools/render_icons.py    Regenerates the PNG icons from the design
+```
 
-- Halte einen QR-Code mit einem Spotify-Track-Link vor die Kamera. Akzeptiert werden Spotify-Track-URLs, `spotify:track:ID` und `?t=ID`.
-- **Pause/Weiter** pausiert oder setzt die Wiedergabe fort.
-- **Nochmal abspielen** reiht den zuletzt erkannten Track erneut ein.
-- **Geraet waehlen** zeigt verfuegbare Spotify-Geraete.
-- **Abmelden** meldet die App ab und entfernt Tokens und Client-ID aus diesem Browser.
+Layering is strict: `ui/` renders and reports intents; `game/` decides; `spotify/`
+talks HTTP; `core/` is pure and has no dependencies. Every class receives its
+collaborators through its constructor, which keeps it testable without a browser.
 
-Die benoetigten OAuth-Berechtigungen sind `user-modify-playback-state` und `user-read-playback-state`. Die Anmeldung verwendet Authorization Code Flow mit PKCE.
+---
 
-## Spotify-Dokumentation
+## Setup
 
-- [Authorization Code Flow mit PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)
-- [Redirect-URI-Regeln](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)
-- [Development- und Quota-Modi](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
-- [Spotify-API-Aenderungen Februar 2026](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
-- [Track zur Wiedergabe-Warteschlange hinzufuegen](https://developer.spotify.com/documentation/web-api/reference/add-to-queue)
-- [Aktuelle Wiedergabe abrufen](https://developer.spotify.com/documentation/web-api/reference/get-the-users-currently-playing-track)
+### Requirements and Spotify limits (as of November 2026)
+
+- **Spotify Premium.** It is required for playback control. Since February 2026 the
+  *owner* of a development-mode app needs an active Premium subscription too,
+  otherwise the app stops working.
+- **Users.** A development-mode app can authorise **at most 5 Spotify accounts**, and
+  each one must be added by hand (step b).
+- **Redirect URIs** must use HTTPS. Plain HTTP is only allowed for loopback
+  addresses (`http://127.0.0.1:PORT`), and `localhost` is rejected. GitHub Pages
+  provides HTTPS, so this is satisfied automatically.
+- **Tablet.** An Android tablet with Chrome is needed. `BarcodeDetector` is not
+  available in desktop Chrome on Windows/Linux, nor in Firefox.
+
+### a) Publish on GitHub Pages
+
+1. Create a **public** repository on GitHub, e.g. `music-scanner`.
+2. Upload all files of this project to the repository root (or `git push`).
+3. Open *Settings → Pages*. Set *Source* to **Deploy from a branch**, *Branch* to **main**,
+   *Folder* to **/ (root)**, then click *Save*.
+4. After a minute the app is live at `https://<your-user>.github.io/<repo>/`.
+
+### b) Create the Spotify app
+
+1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and log in.
+2. Click **Create app**. Name and description are free text.
+3. Under **Redirect URIs**, enter the Pages URL from step a **exactly**,
+   including the trailing slash, e.g. `https://<your-user>.github.io/<repo>/`.
+   The settings screen of the app also shows this value with a copy button.
+4. Under **Which API/SDKs are you planning to use?**, tick **Web API**, then save.
+5. Open the app's **User Management** tab and add the Spotify account(s) that will
+   play (name and e-mail of the Spotify account). This applies to your own account too.
+6. Copy the **Client ID** from the app's *Basic Information* page. The client secret is not needed.
+
+### c) Enter the Client ID
+
+The Client ID is **not** stored in the repository. On the tablet:
+
+1. Open the Pages URL in Chrome. The settings screen appears.
+2. Paste the Client ID into step 1 and tap **Speichern**.
+
+It is kept in the browser's `localStorage` on that device only.
+
+### d) Set up the tablet
+
+1. In the settings screen, tap **Mit Spotify anmelden** and confirm the Spotify consent
+   screen. You only have to do this once; the refresh token keeps you logged in.
+2. Open Spotify on the device that should play the music, e.g. a speaker, another
+   phone or the tablet itself, and start any playlist.
+3. Optional: tap **Gerät wählen** to remember that device. The app reactivates it
+   automatically when Spotify reports no active device.
+4. Tap **Spiel starten** and allow camera access.
+5. In Chrome's menu, choose **Add to Home screen** (or **Install app**) to get a
+   full-screen app icon.
+
+> **Tip:** Play the music on a **separate** speaker. If the tablet itself plays the
+> music, the Spotify app's media notification on the tablet shows the title.
+
+## Playing
+
+| Control | Action |
+|---|---|
+| Hold a card in the frame | Plays the song, vibrates and shows "läuft …" for 2 s, then scans again |
+| **Pause / Weiter** | Pauses or resumes the current playback |
+| **Nochmal** | Restarts the last scanned song from the beginning |
+| **Gerät** | Switches to another Spotify Connect device |
+| ⚙ | Opens the settings (log out, change Client ID or device) |
+
+Accepted QR contents:
+
+- `https://open.spotify.com/track/<id>`, also with `?si=…` and locale segments such as `/intl-de/`
+- `spotify:track:<id>`
+- `?t=<id>`, bare or as the query of any URL
+
+Anything else shows a friendly "Kein Spotify-Song" message.
+
+---
+
+## Development
+
+Requires Node.js ≥ 20 for the tooling only. The app itself has no dependencies.
+
+```bash
+npm test            # unit tests (node:test)
+npm run typecheck   # TypeScript check of the JSDoc types (downloads tsc via npx)
+npm start           # serves the folder on http://127.0.0.1:5173
+```
+
+To log in against a local server, add `http://127.0.0.1:5173/` as an additional
+redirect URI in the dashboard. Open the app via `127.0.0.1`, not `localhost`.
+QR detection itself needs an Android device; use Chrome's
+[remote debugging](https://developer.chrome.com/docs/devtools/remote-debugging) to
+reach the local server via port forwarding.
+
+CI (`.github/workflows/ci.yml`) runs tests and type check on every push and pull request.
+
+### Known limitations
+
+- **Track relinking.** If Spotify substitutes a regional version of a track, the
+  playing ID differs from the scanned one. The app then skips up to three times and
+  reports "Song startet nicht". This is rare for mainstream tracks.
+- **Queue.** Spotify's queue API cannot remove items. If several songs were queued
+  manually in Spotify before scanning, they have to be skipped (up to three are
+  handled automatically).
+
+## Privacy
+
+Everything stays on the device: the Client ID, OAuth tokens and the remembered
+device live in `localStorage` under the `hitster-scanner:` prefix. **Alle Daten auf
+diesem Gerät löschen** in the settings removes them. The app talks only to
+`accounts.spotify.com` and `api.spotify.com`.

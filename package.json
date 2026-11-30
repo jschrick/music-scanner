@@ -1,0 +1,15 @@
+{
+  "name": "hitster-scanner",
+  "version": "1.0.0",
+  "description": "Static PWA that scans QR song cards and plays the track on Spotify without revealing it.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\"",
+    "typecheck": "npx --yes -p typescript@5 tsc -p jsconfig.json",
+    "start": "npx --yes serve@14 -l 5173 ."
+  }
+}
