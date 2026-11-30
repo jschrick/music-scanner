@@ -496,10 +496,15 @@ async function scanCameraFrame() {
 
 function handleQrValue(rawValue) {
   const now = Date.now();
-  if (appState.isHandlingScan || now < appState.scanBlockedUntil) {
-    return;
+  if (rawValue === appState.lastCode) {
+    const codeWasVisibleRecently = now - appState.lastCodeAt < 5000;
+    appState.lastCodeAt = now;
+    if (codeWasVisibleRecently) {
+      return;
+    }
   }
-  if (rawValue === appState.lastCode && now - appState.lastCodeAt < 5000) {
+
+  if (appState.isHandlingScan || now < appState.scanBlockedUntil) {
     return;
   }
 
@@ -535,9 +540,14 @@ async function runPlayback(command) {
       command.queued = true;
     }
 
+    if (!command.advanced) {
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      await requestSpotify(withDeviceId("/me/player/next"), { method: "POST" });
+      command.advanced = true;
+    }
+
     while (command.attempts < 3) {
       command.attempts += 1;
-      await requestSpotify(withDeviceId("/me/player/next"), { method: "POST" });
       await new Promise((resolve) => window.setTimeout(resolve, 350));
       const playback = await requestSpotify("/me/player/currently-playing");
       if (playback && playback.item && playback.item.id === command.trackId) {
@@ -554,7 +564,11 @@ async function runPlayback(command) {
     appState.pendingPlayback = null;
     appState.isHandlingScan = false;
     setPlaybackIndicator("Kamera bereit", false);
-    setMessage(elements.appMessage, "Der gescannte Song konnte nicht gestartet werden. Bitte erneut versuchen.", true);
+    setMessage(
+      elements.appMessage,
+      "Der Song wurde einmal eingereiht, aber die Wiedergabe nicht bestaetigt. Bitte Warteschlange pruefen, bevor du erneut scannst.",
+      true
+    );
   } catch (error) {
     if (isNoActiveDevice(error)) {
       appState.pendingPlayback = command;
