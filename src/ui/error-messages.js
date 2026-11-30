@@ -37,8 +37,9 @@ export function describeError(error) {
   if (error instanceof AuthRequiredError) return { ...errors.auth, action: 'settings' };
   if (error instanceof TrackNotReachedError) return { ...errors.notReached, action: null };
   if (error instanceof SpotifyApiError && error.status === 403) return { ...errors.forbidden, action: 'settings' };
-  // fetch() rejects with a TypeError when the network is unreachable.
-  if (error instanceof TypeError) return { ...errors.network, action: null };
+  // fetch() rejects with a TypeError ("Failed to fetch") when the network is
+  // unreachable. Other TypeErrors are bugs and must not pose as network issues.
+  if (error instanceof TypeError && /fetch|network/i.test(error.message)) return { ...errors.network, action: null };
   if (error instanceof DOMException) return describeCameraError(error);
   return { ...errors.unknown, action: null };
 }

@@ -26,7 +26,12 @@ export class ResumeScheduler {
    * @param {typeof setTimeout} [deps.setTimeout]
    * @param {typeof clearTimeout} [deps.clearTimeout]
    */
-  constructor({ check, setTimeout = globalThis.setTimeout, clearTimeout = globalThis.clearTimeout }) {
+  constructor({
+    check,
+    // Wrapped: browsers throw "Illegal invocation" when timer functions are called as methods.
+    setTimeout = (callback, delay) => globalThis.setTimeout(callback, delay),
+    clearTimeout = (handle) => globalThis.clearTimeout(handle),
+  }) {
     this.#check = check;
     this.#setTimeout = setTimeout;
     this.#clearTimeout = clearTimeout;
