@@ -59,8 +59,19 @@ export const ROUND = Object.freeze({
    * in the foreground; in the background the song repeats until it is back.
    */
   autoEnd: true,
-  /** Return this long before the song ends, so it is not heard restarting. */
+  /**
+   * Spotify's "Crossfade" setting on the playing device, in milliseconds
+   * (Settings → Playback; 0 when off). With crossfade, Spotify starts the next
+   * song that much before the end; the app has to switch back before that.
+   */
+  crossfadeMs: 0,
+  /** Return this long before the song ends (or the crossfade starts), so it is not heard restarting. */
   endLeadMs: 700,
+  /**
+   * Spotify's reported position may lag behind. A song counts as started over
+   * if its position is at most this much beyond the time since the last check.
+   */
+  restartToleranceMs: 3_000,
   /** Bounds between two checks of the song's progress. */
   minCheckMs: 300,
   maxCheckMs: 5_000,

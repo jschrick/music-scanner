@@ -380,6 +380,46 @@ describe('RoundService', () => {
       assert.equal(spotify.current, t('P2'));
     });
 
+    it('returns to the playlist when the song was skipped to its end and started over before the next check', async () => {
+      const rounds = await roundAt(10_000);
+      await rounds.checkRoundEnd();
+      // Seeked to the last seconds in the Spotify app; the song ended and repeats.
+      clock.advance(4_000);
+      spotify.progressMs = 2_000;
+
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(spotify.current, t('P2'));
+    });
+
+    it('returns to the playlist when crossfade restarted the song early', async () => {
+      const rounds = await roundAt(DURATION - 10_000);
+      await rounds.checkRoundEnd();
+      // Crossfade of 6 s: the repeat started 6 s before the end, 3.3 s ago.
+      clock.advance(9_300);
+      spotify.progressMs = 3_300;
+
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(spotify.current, t('P2'));
+    });
+
+    it('switches back before the crossfade starts when crossfade is configured', async () => {
+      const rounds = new RoundService({
+        player: /** @type {any} */ (spotify),
+        settings,
+        store: new JsonStore(storage),
+        sleep: clock.sleep,
+        now: clock.now,
+        options: { crossfadeMs: 6_000 },
+      });
+      await rounds.startRound({ uri: CARD });
+      spotify.progressMs = DURATION - 10_000;
+
+      assert.equal(await rounds.checkRoundEnd(), 3_300);
+      spotify.progressMs = DURATION - 6_500;
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(spotify.current, t('P2'));
+    });
+
     it('keeps the round when someone seeks back in the song', async () => {
       const rounds = await roundAt(100_000);
       await rounds.checkRoundEnd();

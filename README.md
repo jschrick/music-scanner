@@ -66,6 +66,10 @@ Details:
   foreground, it notices that the song started over and returns. Pausing or
   someone starting other music in the Spotify app is left alone. Can be switched
   off in [`src/config.js`](src/config.js) (`ROUND.autoEnd`).
+- **Crossfade:** if *Crossfade* is on in Spotify's playback settings, enter its
+  length as `ROUND.crossfadeMs` in [`src/config.js`](src/config.js). Otherwise
+  Spotify starts the card song over before the app switches, and it is heard
+  restarting for a few seconds until the app notices.
 - **Second card in a round** ("Andere Karte scannen"): the new song starts, the
   snapshot stays. "Nächste Karte" still returns to the original playlist position.
 - **Reload mid-round:** the snapshot is in `localStorage`; the app reopens in the
@@ -276,7 +280,11 @@ CI (`.github/workflows/ci.yml`) runs tests and type check on every push and pull
 - **Track relinking.** If Spotify substitutes a regional version of a track, the
   app accepts it via `linked_from`.
 - **Song end needs the app in the foreground** (see "Rounds"). The return
-  happens about 0.7 s before the end, so the very end of the song is cut off.
+  happens about 0.7 s before the end (plus the crossfade), so the very end of
+  the song is cut off.
+- **Seeking the card song back to its very beginning** in the Spotify app looks
+  like the song having started over, and ends the round. Seeking to anywhere
+  else is fine, including to the last seconds.
 
 ## Privacy
 

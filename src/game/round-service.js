@@ -73,7 +73,9 @@ import {
  * @property {number} queueSettleMs
  * @property {number} maxPlaylistItems
  * @property {boolean} autoEnd
+ * @property {number} crossfadeMs
  * @property {number} endLeadMs
+ * @property {number} restartToleranceMs
  * @property {number} minCheckMs
  * @property {number} maxCheckMs
  * @property {number} checkRetryMs
@@ -221,7 +223,9 @@ export class RoundService {
   async #checkRoundEnd() {
     const round = this.#round;
     if (!round) return null;
-    const { endLeadMs, minCheckMs, maxCheckMs } = this.#options;
+    const { crossfadeMs, endLeadMs, restartToleranceMs, minCheckMs, maxCheckMs } = this.#options;
+    // With crossfade, Spotify starts the next song (here: the card song again) this much earlier.
+    const leadMs = crossfadeMs + endLeadMs;
 
     const state = await this.#player.getPlayback();
     const now = this.#now();
@@ -233,22 +237,47 @@ export class RoundService {
     }
 
     const remainingMs = Math.max(0, state.durationMs - state.progressMs);
-    // Further back than before, after enough time for the song to end: it started over.
-    const startedOver =
-      last !== null &&
-      last.trackUri === round.trackUri &&
-      state.progressMs < last.progressMs &&
-      now - last.at >= last.remainingMs - endLeadMs;
-    if (startedOver || (state.isPlaying && remainingMs <= endLeadMs)) {
+    const startedOver = last !== null && last.trackUri === round.trackUri && this.#startedOver(last, state, now);
+    if (startedOver || (state.isPlaying && remainingMs <= leadMs)) {
       this.#lastCheck = null;
-      this.#log.add('round.song-ended', { startedOver, at: `${Math.round(state.progressMs / 1000)}s` });
+      this.#log.add('round.song-ended', {
+        startedOver,
+        at: `${Math.round(state.progressMs / 1000)}s`,
+        left: `${Math.round(remainingMs / 1000)}s`,
+      });
       await this.#endRound();
       return null;
     }
 
     this.#lastCheck = { trackUri: round.trackUri, progressMs: state.progressMs, remainingMs, at: now };
+    this.#log.add('round.check', {
+      at: `${Math.round(state.progressMs / 1000)}/${Math.round(state.durationMs / 1000)}s`,
+      playing: state.isPlaying,
+    });
     if (!state.isPlaying) return maxCheckMs;
-    return Math.min(maxCheckMs, Math.max(minCheckMs, remainingMs - endLeadMs));
+    return Math.min(maxCheckMs, Math.max(minCheckMs, remainingMs - leadMs));
+  }
+
+  /**
+   * Whether the card song started over since the last check, i.e. its end was
+   * missed: because of crossfade, seeking close to the end, or the app having
+   * been in the background. A position further back than before counts as a
+   * restart if the song could have played from its beginning to there since
+   * the last check; a seek back to the middle of the song does not.
+   *
+   * Seeking back to the very beginning looks the same and ends the round too.
+   *
+   * @param {{ progressMs: number, remainingMs: number, at: number }} last
+   * @param {PlaybackState} state
+   * @param {number} now
+   */
+  #startedOver(last, state, now) {
+    if (state.progressMs >= last.progressMs) return false;
+    const elapsedMs = now - last.at;
+    return (
+      state.progressMs <= elapsedMs + this.#options.restartToleranceMs ||
+      elapsedMs >= last.remainingMs - this.#options.endLeadMs
+    );
   }
 
   async #endRound() {
