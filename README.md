@@ -81,6 +81,12 @@ Details:
 - **Fallback:** the snapshot of the latest round is kept after it ends.
   *Settings → Playlist-Stelle wiederherstellen* plays the playlist there again
   (`restoreLastContext()`), e.g. if the automatic return went wrong.
+- **Interrupted song was hand-queued** (not part of the playlist): Spotify cannot
+  start a playlist "at" such a song and would go back to the playlist song before
+  it. When the round starts, the app reads the playlist (alongside the fade) and
+  remembers the playlist song due after the queue; the return starts that song
+  from its beginning. The interrupted song is not continued; the rest of the
+  queue, which Spotify keeps, follows that playlist song.
 - **Interrupted song removed from the playlist:** it restarts from its first song,
   with a short notice.
 - **The queue.** The Web API can only append to the queue, never clear or

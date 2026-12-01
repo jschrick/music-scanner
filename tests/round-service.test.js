@@ -25,6 +25,8 @@ class FakeSpotify {
     this.contextUri = PLAYLIST;
     /** @type {string | null} */
     this.current = t('P2');
+    /** Where the playlist stands; differs from `current` while a hand-queued song plays. */
+    this.contextItem = t('P2');
     this.progressMs = 42_000;
     this.playing = true;
     /** @type {'off' | 'track' | 'context'} */
@@ -95,6 +97,7 @@ class FakeSpotify {
     this.playContextCalls.push({ contextUri, ...start });
     this.contextUri = contextUri;
     this.current = start.itemUri ?? items[0];
+    this.contextItem = this.current;
     this.progressMs = start.positionMs ?? 0;
     this.playing = true;
   }
@@ -120,7 +123,7 @@ class FakeSpotify {
 
   async getQueue() {
     const items = this.contextUri ? this.playlists[this.contextUri.split(':')[2]] : [];
-    const index = this.current ? items.indexOf(this.current) : -1;
+    const index = this.contextItem ? items.indexOf(this.contextItem) : -1;
     return [...this.userQueue, ...items.slice(index + 1)];
   }
 
@@ -328,6 +331,67 @@ describe('RoundService', () => {
   it('asks for a device when the remembered one is offline', async () => {
     spotify.activeDeviceId = null;
     await assert.rejects(createService().startRound({ uri: CARD }), NoActiveDeviceError);
+  });
+
+  describe('when a hand-queued song was interrupted', () => {
+    beforeEach(() => {
+      // M1 was queued by hand and plays; M2 waits in the queue, then P3 is due.
+      spotify.current = t('M1');
+      spotify.contextItem = t('P2');
+      spotify.userQueue = [t('M2')];
+      spotify.progressMs = 61_000;
+    });
+
+    it('goes on with the playlist song due after the queue, keeping the rest of the queue', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+
+      await rounds.endRound();
+
+      assert.deepEqual(spotify.playContextCalls, [
+        { contextUri: PLAYLIST, itemUri: t('P3'), positionMs: 0, deviceId: 'speaker' },
+      ]);
+      assert.equal(spotify.current, t('P3'));
+      assert.deepEqual((await spotify.getQueue()).slice(0, 2), [t('M2'), t('P4')]);
+      assert.deepEqual(spotify.queued, [], 'nothing queued twice');
+      assert.deepEqual(warnings, []);
+    });
+
+    it('re-queues the rest of the queue if Spotify dropped it', async () => {
+      spotify.dropsQueueOnPlayTrack = true;
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+
+      await rounds.endRound();
+
+      assert.equal(spotify.current, t('P3'));
+      assert.deepEqual(spotify.queued, [t('M2')]);
+    });
+
+    it('also does so via restoreLastContext', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      await rounds.endRound();
+      spotify.current = t('P1');
+      spotify.playContextCalls = [];
+
+      await rounds.restoreLastContext();
+
+      assert.equal(spotify.current, t('P3'));
+      assert.equal(spotify.progressMs, 0);
+    });
+
+    it('returns the usual way when the playlist cannot be read', async () => {
+      spotify.getPlaylistItemUris = async () => {
+        throw new SpotifyApiError(500, null, 'boom');
+      };
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      assert.equal(spotify.current, CARD);
+
+      await rounds.endRound();
+      assert.ok(!spotify.playContextCalls.some((call) => call.itemUri === t('P3')));
+    });
   });
 
   describe('restoreLastContext', () => {

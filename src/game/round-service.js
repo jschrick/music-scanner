@@ -7,9 +7,14 @@
  *
  * In the background a playlist runs on a Spotify device, and guests may add
  * songs to it or queue songs by hand. Scanning a card starts its song at
- * once. When it ends, or on "next card", the playlist continues at the very
- * song and position where it was interrupted, and hand-queued songs are
- * re-queued if Spotify dropped them.
+ * once. When it ends, the playlist continues at the very song and position
+ * where it was interrupted, and hand-queued songs are re-queued if Spotify
+ * dropped them.
+ *
+ * If the interrupted song was a hand-queued one, it is not part of the
+ * playlist, and Spotify cannot start the playlist "at" it. The return then
+ * starts the playlist at the beginning of the playlist song that was due after
+ * the queue; Spotify keeps the rest of the queue, which follows as usual.
  *
  * The card's song is set to repeat. Noticing its end needs the app's timers,
  * which browsers freeze in the background; repeat makes sure that the song
@@ -57,6 +62,8 @@ import {
  * @property {RepeatState} repeatState
  * @property {boolean} shuffle
  * @property {string[] | null} queueUris The queue as Spotify reported it, `null` if not read.
+ * @property {string | null} [playlistNextUri] Only when the interrupted song is not part of the
+ *   playlist (a hand-queued song): the playlist song that was due after the queue.
  */
 
 /**
@@ -184,11 +191,16 @@ export class RoundService {
     ]);
     this.#rememberDevice(state);
     const snapshot = fresh ? this.#snapshotOf(state, queueUris) : /** @type {Round} */ (this.#round).snapshot;
-    if (fresh) this.#store.set(LAST_SNAPSHOT_KEY, snapshot);
     // Progress of an earlier round must not count as this song starting over (same card again).
     this.#lastCheck = null;
 
-    await this.#withDeviceRecovery(() => this.#playFaded(uri, state));
+    // Reading the playlist runs alongside the fade, so the card song does not start later.
+    const [, playlistNextUri] = await Promise.all([
+      this.#withDeviceRecovery(() => this.#playFaded(uri, state)),
+      fresh ? this.#playlistNextAfterQueuedSong(snapshot) : null,
+    ]);
+    if (playlistNextUri) snapshot.playlistNextUri = playlistNextUri;
+    if (fresh) this.#store.set(LAST_SNAPSHOT_KEY, snapshot);
 
     /** @type {Round} */
     const round = { snapshot, trackUri: uri, deviceId: this.#deviceId() ?? null };
@@ -440,12 +452,12 @@ export class RoundService {
       if (error instanceof NoActiveDeviceError) throw error;
       this.#log.add('shuffle.failed', describeError(error));
     });
+    // A hand-queued song is not in the playlist: go on with the playlist song due after it.
+    const start = snapshot.playlistNextUri
+      ? { itemUri: snapshot.playlistNextUri, positionMs: 0 }
+      : { itemUri: snapshot.itemUri ?? undefined, positionMs: snapshot.progressMs };
     try {
-      await this.#player.playContext(snapshot.contextUri, {
-        itemUri: snapshot.itemUri ?? undefined,
-        positionMs: snapshot.progressMs,
-        deviceId,
-      });
+      await this.#player.playContext(snapshot.contextUri, { ...start, deviceId });
     } catch (error) {
       if (!isRejectedOffset(error)) throw error;
       // The interrupted song is no longer in the playlist (or never was, e.g. a queued song).
@@ -455,6 +467,29 @@ export class RoundService {
     }
     await this.#setRepeat(snapshot.repeatState);
     return true;
+  }
+
+  /**
+   * Whether the interrupted song is missing from the playlist (it was queued
+   * by hand), and if so, which playlist song was due after the queue. Never
+   * throws: without the answer, the return just works the usual way.
+   *
+   * @param {Snapshot} snapshot
+   * @returns {Promise<string | null>}
+   */
+  async #playlistNextAfterQueuedSong({ contextUri, itemUri, queueUris }) {
+    if (!contextUri || !itemUri || !queueUris?.length) return null;
+    try {
+      const playlistId = contextUri.slice(PLAYLIST_PREFIX.length);
+      const playlistUris = new Set(await this.#player.getPlaylistItemUris(playlistId, this.#options.maxPlaylistItems));
+      if (playlistUris.has(itemUri)) return null;
+      const next = queueUris.find((uri) => playlistUris.has(uri)) ?? null;
+      this.#log.add('round.queued-song', { item: shortId(itemUri), next: shortId(next) });
+      return next;
+    } catch (error) {
+      this.#log.add('round.playlist-failed', describeError(error));
+      return null;
+    }
   }
 
   /**
