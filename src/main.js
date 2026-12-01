@@ -13,6 +13,7 @@ import { SCAN } from './config.js';
 import { ScanGate } from './core/scan-gate.js';
 import { GameController } from './game/game-controller.js';
 import { RoundService } from './game/round-service.js';
+import { RoundWatcher } from './game/round-watcher.js';
 import { Camera } from './scanner/camera.js';
 import { QrScanner } from './scanner/qr-scanner.js';
 import { SpotifyApiClient } from './spotify/api-client.js';
@@ -45,7 +46,15 @@ async function bootstrap() {
     log,
     whenVisible,
   });
-  document.addEventListener('visibilitychange', () => log.add(document.hidden ? 'app.hidden' : 'app.visible'));
+  const watcher = new RoundWatcher({ check: () => rounds.checkRoundEnd(), log });
+  // Timers are frozen while the app is in the background (e.g. while someone uses
+  // the Spotify app on the same tablet). Catch up as soon as it is visible again.
+  document.addEventListener('visibilitychange', () => {
+    log.add(document.hidden ? 'app.hidden' : 'app.visible');
+    if (!document.hidden) watcher.kick();
+  });
+  // A round may still be running from before a reload.
+  watcher.kick();
   const devicePicker = new DevicePicker({
     dialog: /** @type {HTMLDialogElement} */ (requireElement('device-dialog')),
     listDevices: () => rounds.listDevices(),
@@ -66,6 +75,7 @@ async function bootstrap() {
     scanner: new QrScanner({ video: gameView.video, intervalMs: SCAN.frameIntervalMs }),
     gate: new ScanGate({ windowMs: SCAN.duplicateWindowMs }),
     rounds,
+    watcher,
     cards: await loadCardMapping(),
     devicePicker,
     onOpenSettings: openSettings,

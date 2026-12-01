@@ -63,7 +63,8 @@ current code restores shuffle *before* `play`.
 | Check | Result |
 |---|---|
 | Song starts within ~2 s after the scan (fade is 1 s) | _open_ |
-| Card song repeats at its end, nothing else starts | _open_ |
+| App in the foreground: playlist returns by itself at the card song's end, end not cut audibly | _open_ |
+| App in the background: card song repeats, nothing else starts; returns once the app is back | _open_ |
 | Reload mid-round, then **Nächste Karte** returns correctly | _open_ |
 | Song added to the playlist during a round plays later | _open_ |
 | Speaker without volume control (e.g. some Cast devices): no error | _open_ |

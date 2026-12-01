@@ -54,6 +54,20 @@ export const ROUND = Object.freeze({
   queueSettleMs: 1_000,
   /** Upper bound for reading the playlist (pages of 50 items), to keep the return fast. */
   maxPlaylistItems: 1_000,
+  /**
+   * Return to the playlist by itself when the card's song ends. Needs the app
+   * in the foreground; in the background the song repeats until it is back.
+   */
+  autoEnd: true,
+  /** Return this long before the song ends, so it is not heard restarting. */
+  endLeadMs: 700,
+  /** Bounds between two checks of the song's progress. */
+  minCheckMs: 300,
+  maxCheckMs: 5_000,
+  /** Retry delay after a failed check (e.g. network hiccup). */
+  checkRetryMs: 5_000,
+  /** Consecutive failed checks after which the automatic return is given up. */
+  maxCheckFailures: 3,
 });
 
 export const HTTP = Object.freeze({

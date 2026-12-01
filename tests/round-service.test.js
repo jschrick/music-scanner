@@ -334,4 +334,113 @@ describe('RoundService', () => {
     await createService().endRound();
     assert.deepEqual(spotify.calls, []);
   });
+
+  describe('when the card song ends', () => {
+    const DURATION = 200_000;
+
+    /** Starts a round and moves the card song to the given position. */
+    async function roundAt(/** @type {number} */ progressMs, playing = true) {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      spotify.progressMs = progressMs;
+      spotify.playing = playing;
+      return rounds;
+    }
+
+    it('checks rarely while the song is far from its end', async () => {
+      const rounds = await roundAt(10_000);
+
+      assert.equal(await rounds.checkRoundEnd(), 5_000);
+      assert.equal(rounds.getState(), 'IN_ROUND');
+    });
+
+    it('checks again just before the end', async () => {
+      const rounds = await roundAt(DURATION - 3_000);
+
+      assert.equal(await rounds.checkRoundEnd(), 2_300);
+    });
+
+    it('returns to the playlist just before the end', async () => {
+      const rounds = await roundAt(DURATION - 500);
+
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(rounds.getState(), 'IDLE');
+      assert.equal(spotify.current, t('P2'));
+      assert.equal(spotify.progressMs, 42_000);
+      assert.equal(spotify.repeat, 'context');
+    });
+
+    it('returns to the playlist when the end was missed and the song started over', async () => {
+      const rounds = await roundAt(DURATION - 2_000);
+      await rounds.checkRoundEnd();
+      clock.advance(60_000);
+      spotify.progressMs = 58_000;
+
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(spotify.current, t('P2'));
+    });
+
+    it('keeps the round when someone seeks back in the song', async () => {
+      const rounds = await roundAt(100_000);
+      await rounds.checkRoundEnd();
+      clock.advance(1_000);
+      spotify.progressMs = 20_000;
+
+      assert.notEqual(await rounds.checkRoundEnd(), null);
+      assert.equal(rounds.getState(), 'IN_ROUND');
+    });
+
+    it('waits while the song is paused near its end', async () => {
+      const rounds = await roundAt(DURATION - 500, false);
+
+      assert.equal(await rounds.checkRoundEnd(), 5_000);
+      assert.equal(rounds.getState(), 'IN_ROUND');
+    });
+
+    it('leaves music alone that someone else started meanwhile', async () => {
+      const rounds = await roundAt(DURATION - 500);
+      spotify.current = t('OTHER');
+
+      assert.equal(await rounds.checkRoundEnd(), 5_000);
+      assert.equal(rounds.getState(), 'IN_ROUND');
+      assert.deepEqual(spotify.playContextCalls, []);
+    });
+
+    it('does not interfere with a card that is just being started', async () => {
+      const rounds = await roundAt(DURATION - 500);
+      const starting = rounds.startRound({ uri: CARD_2 });
+
+      assert.equal(await rounds.checkRoundEnd(), 900);
+      await starting;
+      assert.equal(spotify.current, CARD_2);
+    });
+
+    it('stops watching without a round', async () => {
+      assert.equal(await createService().checkRoundEnd(), null);
+    });
+
+    it('can be switched off', async () => {
+      const rounds = new RoundService({
+        player: /** @type {any} */ (spotify),
+        settings,
+        store: new JsonStore(storage),
+        sleep: clock.sleep,
+        now: clock.now,
+        options: { autoEnd: false },
+      });
+      await rounds.startRound({ uri: CARD });
+      spotify.progressMs = DURATION - 500;
+
+      assert.equal(await rounds.checkRoundEnd(), null);
+      assert.equal(rounds.getState(), 'IN_ROUND');
+    });
+
+    it('lets "next card" after the automatic return do nothing more', async () => {
+      const rounds = await roundAt(DURATION - 500);
+      await rounds.checkRoundEnd();
+
+      await rounds.endRound();
+      assert.equal(spotify.playContextCalls.length, 1);
+    });
+  });
 });

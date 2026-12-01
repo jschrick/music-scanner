@@ -2,6 +2,8 @@
  * Game flow:
  *
  *   camera ──scan──► startRound ──► "now playing" ──"Nächste Karte"──► endRound ──► camera
+ *                                         │
+ *                                         └─ song ends: endRound by itself (RoundWatcher)
  *                        ▲                │
  *                        └─"Andere Karte"─┘  (same round, the way back stays)
  *
@@ -25,6 +27,7 @@ import { STRINGS } from '../ui/strings.js';
 /** @typedef {import('../scanner/qr-scanner.js').QrScanner} QrScanner */
 /** @typedef {import('../core/scan-gate.js').ScanGate} ScanGate */
 /** @typedef {import('./round-service.js').RoundService} RoundService */
+/** @typedef {import('./round-watcher.js').RoundWatcher} RoundWatcher */
 /** @typedef {import('../core/card.js').Card} Card */
 /** @typedef {import('../core/card.js').CardMapping} CardMapping */
 /** @typedef {import('../spotify/errors.js').RoundWarning} RoundWarning */
@@ -47,6 +50,7 @@ export class GameController {
   #scanner;
   #gate;
   #rounds;
+  #watcher;
   #cards;
   #devicePicker;
   #onOpenSettings;
@@ -70,16 +74,18 @@ export class GameController {
    * @param {QrScanner} deps.scanner
    * @param {ScanGate} deps.gate
    * @param {RoundService} deps.rounds
+   * @param {RoundWatcher} deps.watcher Returns to the playlist when a card's song ends.
    * @param {CardMapping} [deps.cards] Resolves game cards that carry no Spotify link.
    * @param {DevicePicker} deps.devicePicker
    * @param {(notice?: string) => void} deps.onOpenSettings
    */
-  constructor({ view, camera, scanner, gate, rounds, cards = {}, devicePicker, onOpenSettings }) {
+  constructor({ view, camera, scanner, gate, rounds, watcher, cards = {}, devicePicker, onOpenSettings }) {
     this.#view = view;
     this.#camera = camera;
     this.#scanner = scanner;
     this.#gate = gate;
     this.#rounds = rounds;
+    this.#watcher = watcher;
     this.#cards = cards;
     this.#devicePicker = devicePicker;
     this.#onOpenSettings = onOpenSettings;
@@ -177,6 +183,7 @@ export class GameController {
 
     this.#view.showBusy();
     await this.#withDevicePrompt(() => this.#rounds.startRound(card));
+    this.#watcher.kick();
     navigator.vibrate?.(VIBRATION_PATTERN_MS);
     this.#view.hideOverlay();
     this.#view.setPlaying(true);

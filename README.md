@@ -4,8 +4,10 @@ A small, dependency-free Progressive Web App for a home-made music quiz,
 themed for a 50th birthday. Each song card carries a QR code with a Spotify
 track link (or is a card of the original board game, resolved via `cards.json`).
 Point a tablet at a card and the song starts **immediately** on your Spotify
-speaker. **Title, artist and cover are never shown**, so the guessing stays fair. With "Nächste Karte", the party playlist continues with the
-same song at the same position, and songs guests queued by hand are kept.
+speaker. **Title, artist and cover are never shown**, so the guessing stays fair.
+When the song ends (or earlier, with "Nächste Karte"), the party playlist
+continues with the same song at the same position, and songs guests queued by
+hand are kept.
 
 - Static HTML/CSS/ES modules. No backend, no build step, hosted on GitHub Pages.
 - Spotify login via **Authorization Code Flow with PKCE**: no client secret
@@ -21,10 +23,10 @@ same song at the same position, and songs guests queued by hand are kept.
 ### Game flow
 
 ```
- camera ──scan──► song plays (on repeat) ──"Nächste Karte"──► playlist continues ──┐
-    ▲                    │                                                         │
-    │                    └──"Andere Karte scannen"──► camera (same round)          │
-    └──────────────────────────────────────────────────────────────────────────────┘
+ camera ──scan──► song plays ──song ends──────► playlist continues
+    ▲                 │   └──"Nächste Karte"──► playlist continues ──► camera
+    │                 └──"Andere Karte scannen"──► camera (same round)
+    └─────────────────────────── "Nächste Karte" ◄── playlist running
 ```
 
 QR detection only runs while the camera view is visible. The "now playing" view
@@ -41,10 +43,13 @@ startRound(card)     IDLE → IN_ROUND
   PUT  /me/player/volume (several)        fade the playlist out (skipped if unsupported)
   PUT  /me/player/play { uris }           the card's song
   PUT  /me/player/volume                  volume back
-  PUT  /me/player/repeat?state=track      no autoplay or radio after the song
+  PUT  /me/player/repeat?state=track      safety net, see below
   GET  /me/player (poll, ≤ 5 s)           verify it plays
 
-endRound()           IN_ROUND → IDLE
+checkRoundEnd()      GET /me/player       ~0.7 s before the song ends: endRound()
+                                          (RoundWatcher: every ≤ 5 s, precisely near the end)
+
+endRound()           IN_ROUND → IDLE      on "Nächste Karte" or at the song's end
   PUT  /me/player/shuffle                 as before the round
   PUT  /me/player/play { context_uri, offset: { uri }, position_ms }
   PUT  /me/player/repeat                  as before the round
@@ -54,6 +59,13 @@ endRound()           IN_ROUND → IDLE
 
 Details:
 
+- **Song end:** while the app is in the foreground, it returns to the playlist
+  shortly before the card's song ends. In the background, browsers freeze the
+  app's timers; the card's song is therefore set to repeat, so it plays on
+  instead of drifting into autoplay or radio. As soon as the app is back in the
+  foreground, it notices that the song started over and returns. Pausing or
+  someone starting other music in the Spotify app is left alone. Can be switched
+  off in [`src/config.js`](src/config.js) (`ROUND.autoEnd`).
 - **Second card in a round** ("Andere Karte scannen"): the new song starts, the
   snapshot stays. "Nächste Karte" still returns to the original playlist position.
 - **Reload mid-round:** the snapshot is in `localStorage`; the app reopens in the
@@ -98,7 +110,7 @@ src/
   config.js              Constants; intentionally free of credentials
   core/                  Pure logic: card parsing, queue filtering, scan de-duplication
   spotify/               PKCE auth, HTTP client, typed player endpoints, errors
-  game/                  RoundService (Spotify side of a round), GameController (flow)
+  game/                  RoundService (Spotify side of a round), RoundWatcher (song end), GameController (flow)
   scanner/               Camera (getUserMedia) and QR detection loop
   storage/               Namespaced localStorage persistence, settings
   ui/                    Views, device picker, confetti, all German UI strings
@@ -186,9 +198,10 @@ and kept in that browser's `localStorage` only.
 ### Quick test
 
 1. Start the party playlist, queue two songs manually ("Add to queue").
-2. Scan a card. The card's song must start at once; let it run past its end: it repeats.
-3. Tap **Nächste Karte**. The playlist continues with the
-   interrupted song at the same spot, followed by the two queued songs.
+2. Scan a card. The card's song must start at once. Seek it to its last seconds.
+3. The playlist continues by itself with the interrupted song at the same spot,
+   followed by the two queued songs.
+4. Scan another card and tap **Nächste Karte** right away: same result.
 
 [`NOTES.md`](NOTES.md) lists the Spotify behaviour this relies on and how to check it in detail.
 
@@ -196,15 +209,17 @@ and kept in that browser's `localStorage` only.
 
 | Control | Action |
 |---|---|
-| Hold a card in the frame | Plays the song on repeat, vibrates, closes the camera and shows the "now playing" view |
+| Hold a card in the frame | Plays the song, vibrates, closes the camera and shows the "now playing" view |
 | **Pause / Weiter** | Pauses or resumes the music |
-| **Nächste Karte** | Back to the playlist, then opens the camera |
+| **Nächste Karte** | Back to the playlist (unless the song already ended), then opens the camera |
 | **Andere Karte scannen** | Opens the camera within the round, e.g. after scanning the wrong card |
 | ✕ (camera view) | Back to the "now playing" view without scanning |
 | ⚙ | Settings: start the game or log out |
 
-The app can be closed or put in the background during a round: the song simply
-repeats until "Nächste Karte". The screen stays on automatically while the app is open.
+Keep the app open in the foreground: it is what returns to the playlist when a
+song ends. If it is closed or in the background, the song repeats until the app
+is back or "Nächste Karte" is tapped. The screen stays on automatically while the
+app is open.
 
 Accepted QR contents:
 
@@ -260,6 +275,8 @@ CI (`.github/workflows/ci.yml`) runs tests and type check on every push and pull
   card was scanned, the playlist cannot resume at it and starts from the top.
 - **Track relinking.** If Spotify substitutes a regional version of a track, the
   app accepts it via `linked_from`.
+- **Song end needs the app in the foreground** (see "Rounds"). The return
+  happens about 0.7 s before the end, so the very end of the song is cut off.
 
 ## Privacy
 

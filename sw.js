@@ -7,7 +7,7 @@
  * without a manual version bump; the cache only matters when offline.
  */
 
-const CACHE = 'music-scanner-v7';
+const CACHE = 'music-scanner-v8';
 
 const APP_SHELL = [
   './',
@@ -24,6 +24,7 @@ const APP_SHELL = [
   './src/core/track-id.js',
   './src/game/game-controller.js',
   './src/game/round-service.js',
+  './src/game/round-watcher.js',
   './src/scanner/camera.js',
   './src/scanner/qr-scanner.js',
   './src/spotify/api-client.js',

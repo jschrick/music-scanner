@@ -2,15 +2,18 @@
  * Spotify side of a game round:
  *
  *   IDLE ──startRound──► IN_ROUND ──endRound──► IDLE
- *              ▲            │
+ *              ▲            │      (or the card's song ends, see checkRoundEnd)
  *              └─startRound─┘  (another card: new song, same way back)
  *
  * In the background a playlist runs on a Spotify device, and guests may add
  * songs to it or queue songs by hand. Scanning a card starts its song at
- * once, on repeat, so it neither ends in silence nor drifts into autoplay.
- * `endRound` ("next card") returns to the playlist at the very song and
- * position where it was interrupted, and re-queues hand-queued songs if
- * Spotify dropped them.
+ * once. When it ends, or on "next card", the playlist continues at the very
+ * song and position where it was interrupted, and hand-queued songs are
+ * re-queued if Spotify dropped them.
+ *
+ * The card's song is set to repeat. Noticing its end needs the app's timers,
+ * which browsers freeze in the background; repeat makes sure that the song
+ * then plays on instead of drifting into autoplay or radio.
  *
  * Where to return to is a snapshot taken when a round starts. It lives in
  * localStorage, so a reload in the middle of a round does not lose it.
@@ -69,6 +72,12 @@ import {
  * @property {boolean} restoreQueue
  * @property {number} queueSettleMs
  * @property {number} maxPlaylistItems
+ * @property {boolean} autoEnd
+ * @property {number} endLeadMs
+ * @property {number} minCheckMs
+ * @property {number} maxCheckMs
+ * @property {number} checkRetryMs
+ * @property {number} maxCheckFailures
  */
 
 const STORAGE_KEY = 'round';
@@ -87,6 +96,17 @@ export class RoundService {
   #round;
   /** @type {Set<(warning: RoundWarning) => void>} */
   #listeners = new Set();
+  /**
+   * The start or end of a round that is in progress; they never overlap.
+   * @type {Promise<unknown> | null}
+   */
+  #operation = null;
+  /**
+   * Progress of the card's song at the previous check, to notice that it
+   * started over (the end was missed, e.g. while the app was in the background).
+   * @type {{ trackUri: string, progressMs: number, remainingMs: number, at: number } | null}
+   */
+  #lastCheck = null;
 
   /**
    * @param {object} deps
@@ -146,7 +166,12 @@ export class RoundService {
    * @throws {NoActiveDeviceError} If no device is active and the remembered one is unavailable.
    * @throws {TrackNotReachedError} If Spotify did not start the song.
    */
-  async startRound({ uri }) {
+  startRound(card) {
+    return this.#exclusive(() => this.#startRound(card));
+  }
+
+  /** @param {Card} card */
+  async #startRound({ uri }) {
     const fresh = this.#round === null;
     const [state, queueUris] = await Promise.all([
       this.#player.getPlayback(),
@@ -171,7 +196,62 @@ export class RoundService {
    * interrupted it, restores repeat and shuffle, and re-queues hand-queued
    * songs that Spotify dropped. Without a playlist to return to, pauses.
    */
-  async endRound() {
+  endRound() {
+    return this.#exclusive(() => this.#endRound());
+  }
+
+  /**
+   * Ends the round once the card's song is about to end (or has started
+   * over). Meant to be called repeatedly while a round is running.
+   *
+   * If something else plays meanwhile (someone took over in the Spotify app),
+   * nothing happens; "next card" still returns to the playlist.
+   *
+   * @returns {Promise<number | null>} Milliseconds until the next check, or
+   *   `null` when there is no round (left) to watch.
+   */
+  async checkRoundEnd() {
+    const { autoEnd, minCheckMs } = this.#options;
+    if (!autoEnd || !this.#round) return null;
+    // A card is being started or the round is ending: look again shortly.
+    if (this.#operation) return minCheckMs * 3;
+    return this.#exclusive(() => this.#checkRoundEnd());
+  }
+
+  async #checkRoundEnd() {
+    const round = this.#round;
+    if (!round) return null;
+    const { endLeadMs, minCheckMs, maxCheckMs } = this.#options;
+
+    const state = await this.#player.getPlayback();
+    const now = this.#now();
+    const last = this.#lastCheck;
+    const onCardSong = state !== null && (state.itemUri === round.trackUri || state.linkedFromUri === round.trackUri);
+    if (!onCardSong) {
+      this.#lastCheck = null;
+      return maxCheckMs;
+    }
+
+    const remainingMs = Math.max(0, state.durationMs - state.progressMs);
+    // Further back than before, after enough time for the song to end: it started over.
+    const startedOver =
+      last !== null &&
+      last.trackUri === round.trackUri &&
+      state.progressMs < last.progressMs &&
+      now - last.at >= last.remainingMs - endLeadMs;
+    if (startedOver || (state.isPlaying && remainingMs <= endLeadMs)) {
+      this.#lastCheck = null;
+      this.#log.add('round.song-ended', { startedOver, at: `${Math.round(state.progressMs / 1000)}s` });
+      await this.#endRound();
+      return null;
+    }
+
+    this.#lastCheck = { trackUri: round.trackUri, progressMs: state.progressMs, remainingMs, at: now };
+    if (!state.isPlaying) return maxCheckMs;
+    return Math.min(maxCheckMs, Math.max(minCheckMs, remainingMs - endLeadMs));
+  }
+
+  async #endRound() {
     const round = this.#round;
     if (!round) return;
     const { snapshot } = round;
@@ -424,6 +504,24 @@ export class RoundService {
   /** @returns {string | undefined} */
   #deviceId() {
     return this.#settings.getDevice()?.id ?? this.#round?.deviceId ?? undefined;
+  }
+
+  /**
+   * Runs start and end of rounds one after another, never interleaved.
+   *
+   * @template T
+   * @param {() => Promise<T>} operation
+   * @returns {Promise<T>}
+   */
+  async #exclusive(operation) {
+    while (this.#operation) await this.#operation.catch(() => {});
+    const running = operation();
+    this.#operation = running;
+    try {
+      return await running;
+    } finally {
+      if (this.#operation === running) this.#operation = null;
+    }
   }
 
   /** @param {Round | null} round */
