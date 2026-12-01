@@ -502,18 +502,10 @@ p {
 
 .playing-view__actions {
   display: grid;
-  grid-template-columns: 1fr 2fr;
-  gap: 1rem;
-  width: min(760px, 100%);
+  width: min(520px, 100%);
   margin: 0 auto;
   position: relative;
   z-index: 2;
-}
-
-@media (max-width: 560px) {
-  .playing-view__actions {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ---------------------------------------------------------------- Overlay */

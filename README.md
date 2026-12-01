@@ -5,7 +5,7 @@ themed for a 50th birthday. Each song card carries a QR code with a Spotify
 track link (or is a card of the original board game, resolved via `cards.json`).
 Point a tablet at a card and the song starts **immediately** on your Spotify
 speaker. **Title, artist and cover are never shown**, so the guessing stays fair.
-When the song ends (or earlier, with "Nächste Karte"), the party playlist
+When the song ends, the party playlist
 continues with the same song at the same position, and songs guests queued by
 hand are kept.
 
@@ -23,11 +23,13 @@ hand are kept.
 ### Game flow
 
 ```
- camera ──scan──► song plays ──song ends──────► playlist continues
-    ▲                 │   └──"Nächste Karte"──► playlist continues ──► camera
-    │                 └──"Andere Karte scannen"──► camera (same round)
-    └─────────────────────────── "Nächste Karte" ◄── playlist running
+ camera ──scan──► song plays ──song ends──► playlist continues
+    ▲                                              │
+    └──────────────── "Karte scannen" ◄────────────┘
 ```
+
+The game screen has a single button, "Karte scannen". A round has no button to
+end it; it ends with the card's song.
 
 QR detection only runs while the camera view is visible. The "now playing" view
 shows a spinning record, never the song.
@@ -49,7 +51,7 @@ startRound(card)     IDLE → IN_ROUND
 checkRoundEnd()      GET /me/player       ~0.7 s before the song ends: endRound()
                                           (RoundWatcher: every ≤ 5 s, precisely near the end)
 
-endRound()           IN_ROUND → IDLE      on "Nächste Karte" or at the song's end
+endRound()           IN_ROUND → IDLE      at the song's end (or via restoreLastContext)
   PUT  /me/player/shuffle                 as before the round
   PUT  /me/player/play { context_uri, offset: { uri }, position_ms }
   PUT  /me/player/repeat                  as before the round
@@ -70,12 +72,15 @@ Details:
   length as `ROUND.crossfadeMs` in [`src/config.js`](src/config.js). Otherwise
   Spotify starts the card song over before the app switches, and it is heard
   restarting for a few seconds until the app notices.
-- **Second card in a round** ("Andere Karte scannen"): the new song starts, the
-  snapshot stays. "Nächste Karte" still returns to the original playlist position.
+- **Second card while a card song still plays:** the new song starts, the
+  snapshot stays, so the return still goes to the original playlist position.
 - **Reload mid-round:** the snapshot is in `localStorage`; the app reopens in the
-  round and "Nächste Karte" works as usual.
+  round and returns as usual.
 - **No playlist before the round** (nothing playing, an album, Liked Songs):
-  "Nächste Karte" only pauses.
+  the end of the round only pauses.
+- **Fallback:** the snapshot of the latest round is kept after it ends.
+  *Settings → Playlist-Stelle wiederherstellen* plays the playlist there again
+  (`restoreLastContext()`), e.g. if the automatic return went wrong.
 - **Interrupted song removed from the playlist:** it restarts from its first song,
   with a short notice.
 - **The queue.** The Web API can only append to the queue, never clear or
@@ -205,7 +210,7 @@ and kept in that browser's `localStorage` only.
 2. Scan a card. The card's song must start at once. Seek it to its last seconds.
 3. The playlist continues by itself with the interrupted song at the same spot,
    followed by the two queued songs.
-4. Scan another card and tap **Nächste Karte** right away: same result.
+4. Scan another card, then tap **Playlist-Stelle wiederherstellen** in the settings right away: same result.
 
 [`NOTES.md`](NOTES.md) lists the Spotify behaviour this relies on and how to check it in detail.
 
@@ -214,15 +219,13 @@ and kept in that browser's `localStorage` only.
 | Control | Action |
 |---|---|
 | Hold a card in the frame | Plays the song, vibrates, closes the camera and shows the "now playing" view |
-| **Pause / Weiter** | Pauses or resumes the music |
-| **Nächste Karte** | Back to the playlist (unless the song already ended), then opens the camera |
-| **Andere Karte scannen** | Opens the camera within the round, e.g. after scanning the wrong card |
+| **Karte scannen** | Opens the camera for the next card |
 | ✕ (camera view) | Back to the "now playing" view without scanning |
-| ⚙ | Settings: start the game or log out |
+| ⚙ | Settings: start the game, log out, or **Playlist-Stelle wiederherstellen** (back to where the last card interrupted the playlist) |
 
 Keep the app open in the foreground: it is what returns to the playlist when a
 song ends. If it is closed or in the background, the song repeats until the app
-is back or "Nächste Karte" is tapped. The screen stays on automatically while the
+is back. The screen stays on automatically while the
 app is open.
 
 Accepted QR contents:

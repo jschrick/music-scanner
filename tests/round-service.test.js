@@ -228,7 +228,7 @@ describe('RoundService', () => {
     ]);
     assert.equal(spotify.repeat, 'context');
     assert.equal(spotify.shuffle, true);
-    assert.equal(storage.length, 1, 'only the remembered device is left');
+    assert.equal(storage.length, 2, 'only the remembered device and the last snapshot are left');
   });
 
   it('keeps the way back when a second card is scanned in the same round', async () => {
@@ -330,6 +330,65 @@ describe('RoundService', () => {
     await assert.rejects(createService().startRound({ uri: CARD }), NoActiveDeviceError);
   });
 
+  describe('restoreLastContext', () => {
+    it('plays the playlist again where the last round interrupted it, after the round ended', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      await rounds.endRound();
+      // The automatic return went somewhere else.
+      spotify.current = t('P4');
+      spotify.progressMs = 5_000;
+      spotify.repeat = 'off';
+      spotify.playContextCalls = [];
+
+      assert.equal(await rounds.restoreLastContext(), true);
+
+      assert.deepEqual(spotify.playContextCalls, [
+        { contextUri: PLAYLIST, itemUri: t('P2'), positionMs: 42_000, deviceId: 'speaker' },
+      ]);
+      assert.equal(spotify.repeat, 'context');
+    });
+
+    it('survives a reload', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      await rounds.endRound();
+      spotify.current = t('P4');
+
+      assert.equal(await createService().restoreLastContext(), true);
+      assert.equal(spotify.current, t('P2'));
+    });
+
+    it('ends a running round the usual way', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+
+      assert.equal(await rounds.restoreLastContext(), true);
+      assert.equal(rounds.getState(), 'IDLE');
+      assert.equal(spotify.current, t('P2'));
+    });
+
+    it('does nothing without a remembered playlist', async () => {
+      assert.equal(await createService().restoreLastContext(), false);
+      assert.ok(!spotify.calls.includes('playContext'));
+    });
+
+    it('remembers the newest round, not the first', async () => {
+      const rounds = createService();
+      await rounds.startRound({ uri: CARD });
+      await rounds.endRound();
+      spotify.current = t('P3');
+      spotify.progressMs = 7_000;
+      await rounds.startRound({ uri: CARD_2 });
+      await rounds.endRound();
+      spotify.current = t('P1');
+
+      await rounds.restoreLastContext();
+      assert.equal(spotify.current, t('P3'));
+      assert.equal(spotify.progressMs, 7_000);
+    });
+  });
+
   it('ignores endRound outside a round', async () => {
     await createService().endRound();
     assert.deepEqual(spotify.calls, []);
@@ -368,6 +427,35 @@ describe('RoundService', () => {
       assert.equal(spotify.current, t('P2'));
       assert.equal(spotify.progressMs, 42_000);
       assert.equal(spotify.repeat, 'context');
+    });
+
+    it('returns to where the playlist is now when the same card is scanned again later', async () => {
+      const rounds = await roundAt(DURATION - 500);
+      await rounds.checkRoundEnd();
+      // The playlist moved on to the next song.
+      spotify.current = t('P3');
+      spotify.progressMs = 20_000;
+      clock.advance(60_000);
+
+      await rounds.startRound({ uri: CARD });
+      spotify.progressMs = DURATION - 500;
+      assert.equal(await rounds.checkRoundEnd(), null);
+
+      assert.equal(spotify.current, t('P3'));
+      assert.equal(spotify.progressMs, 20_000);
+    });
+
+    it('does not end a new round of the same card because of the progress of the previous round', async () => {
+      const rounds = await roundAt(DURATION - 10_000);
+      await rounds.checkRoundEnd();
+      await rounds.endRound();
+      clock.advance(60_000);
+
+      await rounds.startRound({ uri: CARD });
+      spotify.progressMs = 2_000;
+
+      assert.notEqual(await rounds.checkRoundEnd(), null);
+      assert.equal(rounds.getState(), 'IN_ROUND');
     });
 
     it('returns to the playlist when the end was missed and the song started over', async () => {

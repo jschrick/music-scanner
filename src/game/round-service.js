@@ -16,7 +16,9 @@
  * then plays on instead of drifting into autoplay or radio.
  *
  * Where to return to is a snapshot taken when a round starts. It lives in
- * localStorage, so a reload in the middle of a round does not lose it.
+ * localStorage, so a reload in the middle of a round does not lose it. The
+ * latest snapshot is also kept after the round, so that it can be played
+ * again by hand as a fallback ({@link RoundService#restoreLastContext}).
  *
  * None of the methods return song details.
  *
@@ -83,6 +85,7 @@ import {
  */
 
 const STORAGE_KEY = 'round';
+const LAST_SNAPSHOT_KEY = 'lastSnapshot';
 const PLAYLIST_PREFIX = 'spotify:playlist:';
 
 export class RoundService {
@@ -181,6 +184,9 @@ export class RoundService {
     ]);
     this.#rememberDevice(state);
     const snapshot = fresh ? this.#snapshotOf(state, queueUris) : /** @type {Round} */ (this.#round).snapshot;
+    if (fresh) this.#store.set(LAST_SNAPSHOT_KEY, snapshot);
+    // Progress of an earlier round must not count as this song starting over (same card again).
+    this.#lastCheck = null;
 
     await this.#withDeviceRecovery(() => this.#playFaded(uri, state));
 
@@ -200,6 +206,31 @@ export class RoundService {
    */
   endRound() {
     return this.#exclusive(() => this.#endRound());
+  }
+
+  /**
+   * Fallback for when the automatic return went wrong: plays the playlist
+   * again at the song and position where the latest round interrupted it,
+   * with its repeat and shuffle settings. Ends a running round the usual way.
+   *
+   * @returns {Promise<boolean>} Whether the playlist plays again; `false` if nothing was remembered.
+   */
+  restoreLastContext() {
+    return this.#exclusive(async () => {
+      if (this.#round) {
+        await this.#endRound();
+        return true;
+      }
+      const snapshot = this.#lastSnapshot();
+      if (!snapshot?.contextUri) return false;
+      this.#log.add('round.restore-last', { item: shortId(snapshot.itemUri), at: `${Math.round(snapshot.progressMs / 1000)}s` });
+      return this.#withDeviceRecovery(() => this.#returnTo(snapshot));
+    });
+  }
+
+  /** @returns {Snapshot | null} */
+  #lastSnapshot() {
+    return this.#store.get(LAST_SNAPSHOT_KEY) ?? null;
   }
 
   /**
@@ -287,6 +318,7 @@ export class RoundService {
 
     const resumed = await this.#withDeviceRecovery(() => this.#returnTo(snapshot));
     this.#save(null);
+    this.#lastCheck = null;
     this.#log.add('round.ended', { resumed });
 
     if (resumed && this.#options.restoreQueue && snapshot.queueUris?.length) {
@@ -302,22 +334,6 @@ export class RoundService {
   /** @returns {Promise<boolean>} Whether Spotify is currently playing. */
   async isPlaying() {
     return Boolean((await this.#player.getPlayback())?.isPlaying);
-  }
-
-  /**
-   * Pauses if playing, resumes otherwise.
-   *
-   * @returns {Promise<boolean>} The new state: `true` if playing now.
-   */
-  async togglePause() {
-    return this.#withDeviceRecovery(async () => {
-      if (await this.isPlaying()) {
-        await this.#player.pause(this.#deviceId());
-        return false;
-      }
-      await this.#player.resume(this.#deviceId());
-      return true;
-    });
   }
 
   /** @returns {Promise<Device[]>} */

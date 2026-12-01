@@ -5,6 +5,9 @@
  * 2. **login** – Client ID known but no session (e.g. token revoked): log in again
  * 3. **ready** – connected: start the game or log out
  *
+ * When connected, it also offers a fallback that plays the playlist again
+ * where the last card interrupted it.
+ *
  * The Client ID is never displayed again once it is saved.
  *
  * @module ui/settings-screen
@@ -35,6 +38,9 @@ const REFS = /** @type {const} */ ([
   'connected-label',
   'start',
   'logout',
+  'restore-panel',
+  'restore-intro',
+  'restore',
   'diagnostics',
   'diag-log',
   'diag-copy',
@@ -49,6 +55,7 @@ export class SettingsScreen {
   #onStartGame;
   #navigateTo;
   #log;
+  #onRestoreContext;
 
   /**
    * @param {object} deps
@@ -57,10 +64,12 @@ export class SettingsScreen {
    * @param {SpotifyAuth} deps.auth
    * @param {import('../core/diagnostics.js').DiagnosticsLog} deps.log Shown in the "Diagnose" section.
    * @param {() => void} deps.onStartGame
+   * @param {() => Promise<boolean>} deps.onRestoreContext Plays the last playlist position again; `false` if none is known.
    * @param {(url: string) => void} [deps.navigateTo] Leaves the app, used for the Spotify login.
    */
-  constructor({ root, settings, auth, log, onStartGame, navigateTo = (url) => location.assign(url) }) {
+  constructor({ root, settings, auth, log, onStartGame, onRestoreContext, navigateTo = (url) => location.assign(url) }) {
     this.#log = log;
+    this.#onRestoreContext = onRestoreContext;
     this.#root = root;
     this.#refs = collectRefs(root, REFS);
     this.#settings = settings;
@@ -94,6 +103,7 @@ export class SettingsScreen {
     refs['setup-intro'].textContent = STRINGS.settings.setupIntro;
     refs['login-intro'].textContent = STRINGS.settings.loginIntro;
     refs['connected-label'].textContent = STRINGS.settings.connected;
+    refs['restore-intro'].textContent = STRINGS.settings.restoreIntro;
   }
 
   #bindEvents() {
@@ -119,6 +129,7 @@ export class SettingsScreen {
     refs.login.addEventListener('click', () => this.#login());
     refs['change-client'].addEventListener('click', () => this.#forgetEverything());
     refs.start.addEventListener('click', () => this.#onStartGame());
+    refs.restore.addEventListener('click', () => void this.#restoreContext());
     refs.logout.addEventListener('click', () => {
       if (confirm(STRINGS.settings.resetConfirm)) this.#forgetEverything();
     });
@@ -135,6 +146,22 @@ export class SettingsScreen {
     setVisible(this.#refs['panel-setup'], !hasClientId);
     setVisible(this.#refs['panel-login'], hasClientId && !loggedIn);
     setVisible(this.#refs['panel-ready'], loggedIn);
+    setVisible(this.#refs['restore-panel'], loggedIn);
+  }
+
+  async #restoreContext() {
+    const button = /** @type {HTMLButtonElement} */ (this.#refs.restore);
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const restored = await this.#onRestoreContext();
+      this.#showNotice(restored ? STRINGS.settings.restoreDone : STRINGS.settings.restoreNothing);
+    } catch (error) {
+      this.#showNotice(describeError(error).text);
+    } finally {
+      button.disabled = false;
+    }
+    this.#refs.notice.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   async #saveClientIdAndLogin() {

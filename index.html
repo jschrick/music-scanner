@@ -69,6 +69,11 @@
         </div>
       </div>
 
+      <div class="card" data-ref="restore-panel" hidden>
+        <p class="muted" data-ref="restore-intro"></p>
+        <button class="button button--secondary" type="button" data-ref="restore">Playlist-Stelle wiederherstellen</button>
+      </div>
+
       <details class="diagnostics" data-ref="diagnostics">
         <summary>Diagnose</summary>
         <p class="muted">Protokoll der Wiedergabe-Steuerung, ohne Songtitel. Bei Problemen kopieren und weitergeben.</p>
@@ -115,17 +120,12 @@
         </div>
         <h2 class="playing-view__title" data-ref="playing-title" aria-live="polite"></h2>
         <p class="playing-view__prompt" data-ref="playing-prompt"></p>
-        <button class="link-button" type="button" data-ref="scan-other"></button>
       </div>
 
       <nav class="playing-view__actions" aria-label="Steuerung">
-        <button class="button button--secondary button--xl" type="button" data-ref="toggle-pause">
-          <svg class="icon" aria-hidden="true"><use data-ref="toggle-pause-icon" href="#icon-pause"/></svg>
-          <span data-ref="toggle-pause-label">Pause</span>
-        </button>
-        <button class="button button--primary button--xl" type="button" data-ref="next-card">
+        <button class="button button--primary button--xl" type="button" data-ref="scan-card">
           <svg class="icon" aria-hidden="true"><use href="#icon-scan"/></svg>
-          <span data-ref="next-card-label"></span>
+          <span data-ref="scan-card-label"></span>
         </button>
       </nav>
     </div>

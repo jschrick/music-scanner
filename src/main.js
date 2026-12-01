@@ -86,6 +86,7 @@ async function bootstrap() {
     auth,
     log,
     onStartGame: () => navigate(ROUTE_PLAY),
+    onRestoreContext: () => rounds.restoreLastContext(),
   });
 
   pendingNotice = await completeLoginRedirect(auth);

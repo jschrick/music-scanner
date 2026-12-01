@@ -2,8 +2,8 @@
  * Game screen view with two modes:
  *
  * - **camera**  – live camera with a viewfinder, open only while scanning
- * - **playing** – a "now playing" stage (never the actual song) with pause
- *                 and "next card" buttons
+ * - **playing** – a "now playing" stage (never the actual song) with a
+ *                 single "scan card" button
  *
  * plus a busy/error overlay on top of either. Purely presentational: it
  * renders what it is told and reports user intents through callbacks.
@@ -28,12 +28,8 @@ const REFS = /** @type {const} */ ([
   'disc-label',
   'playing-title',
   'playing-prompt',
-  'toggle-pause',
-  'toggle-pause-icon',
-  'toggle-pause-label',
-  'scan-other',
-  'next-card',
-  'next-card-label',
+  'scan-card-label',
+  'scan-card',
   'overlay',
   'overlay-title',
   'overlay-text',
@@ -43,10 +39,8 @@ const REFS = /** @type {const} */ ([
 
 /**
  * @typedef {object} GameIntents
- * @property {() => void} onScanOther Scan another card without ending the round.
- * @property {() => void} onNextCard Ends the round and scans the next card.
+ * @property {() => void} onScanCard Opens the camera for the next card.
  * @property {() => void} onCloseCamera
- * @property {() => void} onTogglePause
  * @property {() => void} onOpenSettings
  */
 
@@ -79,8 +73,7 @@ export class GameView {
     this.#refs.brand.textContent = `${STRINGS.event.badge} · ${STRINGS.event.title}`;
     this.#refs['disc-label'].textContent = STRINGS.event.badge;
     this.#refs['playing-prompt'].textContent = STRINGS.game.playingPrompt;
-    this.#refs['scan-other'].textContent = STRINGS.game.scanOther;
-    this.#refs['next-card-label'].textContent = STRINGS.game.nextCard;
+    this.#refs['scan-card-label'].textContent = STRINGS.game.scanCard;
 
     this.#refs['overlay-action'].addEventListener('click', (event) => {
       event.stopPropagation();
@@ -98,10 +91,8 @@ export class GameView {
   /** @param {GameIntents} intents */
   bind(intents) {
     const refs = this.#refs;
-    refs['scan-other'].addEventListener('click', intents.onScanOther);
-    refs['next-card'].addEventListener('click', intents.onNextCard);
+    refs['scan-card'].addEventListener('click', intents.onScanCard);
     refs['close-camera'].addEventListener('click', intents.onCloseCamera);
-    refs['toggle-pause'].addEventListener('click', intents.onTogglePause);
     refs['camera-settings'].addEventListener('click', intents.onOpenSettings);
     refs['playing-settings'].addEventListener('click', intents.onOpenSettings);
   }
@@ -142,8 +133,6 @@ export class GameView {
     const paused = isPlaying === false;
     const refs = this.#refs;
     refs['playing-title'].textContent = paused ? STRINGS.game.pausedTitle : STRINGS.game.playingTitle;
-    refs['toggle-pause-icon'].setAttribute('href', paused ? '#icon-play' : '#icon-pause');
-    refs['toggle-pause-label'].textContent = paused ? STRINGS.game.resume : STRINGS.game.pause;
     refs.disc.dataset.paused = String(paused);
   }
 

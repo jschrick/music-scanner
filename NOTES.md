@@ -17,7 +17,7 @@ using shortened IDs only.
 
 1. Start the party playlist without shuffle. Queue two songs by hand (M1, M2).
 2. Scan a card. In the Spotify app, look at the queue: are M1 and M2 still listed?
-3. Tap **Nächste Karte**. Check the queue again, and the
+3. Tap **Playlist-Stelle wiederherstellen** in the settings. Check the queue again, and the
    diagnostics line `queue.restored`.
 
 | Observation | Result |
@@ -46,7 +46,7 @@ snapshot is not retaken then, so no code change is expected either way.
 ## 3. With shuffle on, are `offset.uri` and `position_ms` applied?
 
 1. Turn shuffle on in Spotify, let a playlist song play for a minute.
-2. Scan a card, then tap **Nächste Karte**.
+2. Scan a card, then tap **Playlist-Stelle wiederherstellen** in the settings.
 
 | Observation | Result |
 |---|---|
@@ -65,7 +65,7 @@ current code restores shuffle *before* `play`.
 | Song starts within ~2 s after the scan (fade is 1 s) | _open_ |
 | App in the foreground: playlist returns by itself at the card song's end, end not cut audibly | _open_ |
 | App in the background: card song repeats, nothing else starts; returns once the app is back | _open_ |
-| Reload mid-round, then **Nächste Karte** returns correctly | _open_ |
+| Reload mid-round, then the round end returns correctly | _open_ |
 | Song added to the playlist during a round plays later | _open_ |
 | Speaker without volume control (e.g. some Cast devices): no error | _open_ |
 | `GET /playlists/{id}/items` answers 200 for the party playlist (owned or collaborative) | _open_ |

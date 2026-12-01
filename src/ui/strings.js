@@ -20,6 +20,9 @@ export const STRINGS = Object.freeze({
     connected: 'Mit Spotify verbunden',
     resetConfirm: 'Abmelden und alle Daten von diesem Gerät löschen?',
     loggedOutNotice: 'Bitte melde dich (erneut) bei Spotify an.',
+    restoreIntro: 'Notfall: Falls die Playlist nach einer Runde an der falschen Stelle weiterläuft, spielt dieser Knopf sie wieder dort ab, wo die letzte Karte sie unterbrochen hat.',
+    restoreDone: 'Die Playlist läuft wieder an der gemerkten Stelle.',
+    restoreNothing: 'Es ist noch keine Playlist-Stelle gemerkt.',
   },
   game: {
     busy: 'Einen Moment …',
@@ -30,10 +33,7 @@ export const STRINGS = Object.freeze({
     playingTitle: 'Läuft …',
     pausedTitle: 'Pausiert',
     playingPrompt: 'Aus welchem Jahr ist der Song?',
-    pause: 'Pause',
-    resume: 'Weiter',
-    nextCard: 'Nächste Karte',
-    scanOther: 'Andere Karte scannen',
+    scanCard: 'Karte scannen',
   },
   devices: {
     intro: 'Gerade ist kein Spotify-Gerät aktiv. Wähle eins aus, dann geht es direkt los.',

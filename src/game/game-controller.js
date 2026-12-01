@@ -1,11 +1,13 @@
 /**
  * Game flow:
  *
- *   camera ──scan──► startRound ──► "now playing" ──"Nächste Karte"──► endRound ──► camera
+ *   camera ──scan──► startRound ──► "now playing" ──"Karte scannen"──► camera
  *                                         │
  *                                         └─ song ends: endRound by itself (RoundWatcher)
- *                        ▲                │
- *                        └─"Andere Karte"─┘  (same round, the way back stays)
+ *
+ * There is no button to end a round: it ends when the card's song does. A
+ * card scanned while the previous card's song still plays keeps the way back.
+ * As a fallback, the settings screen can play the last playlist position again.
  *
  * QR detection only runs while the camera view is visible. The camera stream
  * itself stays open (hidden) for the whole game, so "next card" is instant
@@ -91,10 +93,8 @@ export class GameController {
     this.#onOpenSettings = onOpenSettings;
 
     view.bind({
-      onScanOther: () => void this.#enterCameraMode(),
+      onScanCard: () => void this.#enterCameraMode(),
       onCloseCamera: () => void this.#enterPlayingMode({ celebrate: false }),
-      onTogglePause: () => this.#runExclusive(() => this.#togglePause()),
-      onNextCard: () => this.#runExclusive(() => this.#nextCard()),
       onOpenSettings: () => this.#onOpenSettings(),
     });
     rounds.onError((warning) => this.#onWarning(warning));
@@ -188,19 +188,6 @@ export class GameController {
     this.#view.hideOverlay();
     this.#view.setPlaying(true);
     await this.#enterPlayingMode({ celebrate: true });
-  }
-
-  async #togglePause() {
-    const isPlaying = await this.#withDevicePrompt(() => this.#rounds.togglePause());
-    this.#view.setPlaying(isPlaying);
-  }
-
-  /** Back to the playlist, then on to the next card. */
-  async #nextCard() {
-    this.#view.showBusy();
-    await this.#withDevicePrompt(() => this.#rounds.endRound());
-    this.#view.hideOverlay();
-    await this.#enterCameraMode();
   }
 
   /** @param {RoundWarning} warning */
