@@ -32,6 +32,8 @@ export const STRINGS = Object.freeze({
     playingPrompt: 'Aus welchem Jahr ist der Song?',
     pause: 'Pause',
     resume: 'Weiter',
+    nextCard: 'Nächste Karte',
+    scanOther: 'Andere Karte scannen',
   },
   devices: {
     intro: 'Gerade ist kein Spotify-Gerät aktiv. Wähle eins aus, dann geht es direkt los.',
@@ -45,6 +47,22 @@ export const STRINGS = Object.freeze({
     invalidCode: {
       title: 'Kein Spotify-Song',
       text: 'Dieser QR-Code enthält keinen Spotify-Track-Link.',
+    },
+    unknownCard: {
+      title: 'Karte unbekannt',
+      text: 'Diese Spielkarte steht nicht in der Kartenliste (cards.json).',
+    },
+    resumedFromStart: {
+      title: 'Playlist startet von vorn',
+      text: 'Der unterbrochene Song ist nicht mehr in der Playlist.',
+    },
+    queueNotRestored: {
+      title: 'Warteschlange unvollständig',
+      text: 'Von Hand eingereihte Songs konnten nicht wiederhergestellt werden.',
+    },
+    repeatNotSet: {
+      title: 'Wiederholen nicht gesetzt',
+      text: 'Spotify hat die Wiederholen-Einstellung nicht übernommen. Bitte in der Spotify-App prüfen.',
     },
     noDevice: {
       title: 'Kein Gerät aktiv',

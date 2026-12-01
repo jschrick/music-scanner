@@ -4,11 +4,13 @@
  * @module ui/error-messages
  */
 
+import { CardError } from '../core/card.js';
 import {
   AuthRequiredError,
   NoActiveDeviceError,
   PremiumRequiredError,
   RateLimitedError,
+  RoundWarning,
   SpotifyApiError,
   TrackNotReachedError,
 } from '../spotify/errors.js';
@@ -26,12 +28,20 @@ import { STRINGS } from './strings.js';
  * @property {string} [detail] Technical hint for unexpected errors, so problems can be reported.
  */
 
+const WARNINGS = {
+  RESUMED_FROM_START: STRINGS.errors.resumedFromStart,
+  QUEUE_NOT_RESTORED: STRINGS.errors.queueNotRestored,
+  REPEAT_NOT_SET: STRINGS.errors.repeatNotSet,
+};
+
 /**
  * @param {unknown} error
  * @returns {UserMessage}
  */
 export function describeError(error) {
   const { errors } = STRINGS;
+  if (error instanceof CardError) return { ...(error.reason === 'unknown-card' ? errors.unknownCard : errors.invalidCode), action: null };
+  if (error instanceof RoundWarning) return { ...WARNINGS[error.code], action: null };
   if (error instanceof NoActiveDeviceError) return { ...errors.noDevice, action: 'choose-device' };
   if (error instanceof PremiumRequiredError) return { ...errors.premium, action: null };
   if (error instanceof RateLimitedError) return { ...errors.rateLimited, action: null };

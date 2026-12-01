@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { SPOTIFY_SCOPES } from '../src/config.js';
 import { SpotifyAuth, redirectUriFor } from '../src/spotify/auth.js';
 import { AuthRequiredError } from '../src/spotify/errors.js';
 import { JsonStore } from '../src/storage/json-store.js';
@@ -72,7 +73,7 @@ describe('SpotifyAuth', () => {
     assert.equal(url.searchParams.get('response_type'), 'code');
     assert.equal(url.searchParams.get('redirect_uri'), REDIRECT_URI);
     assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
-    assert.equal(url.searchParams.get('scope'), 'user-modify-playback-state user-read-playback-state');
+    assert.equal(url.searchParams.get('scope'), SPOTIFY_SCOPES.join(' '));
     assert.ok(url.searchParams.get('code_challenge'));
     assert.ok(url.searchParams.get('state'));
   });
@@ -157,5 +158,21 @@ describe('SpotifyAuth', () => {
 
     assert.equal(auth.isLoggedIn(), false);
     await assert.rejects(auth.getAccessToken(), AuthRequiredError);
+  });
+
+  it('asks sessions without the playlist scopes to log in again', async () => {
+    await login();
+    const tokens = /** @type {any} */ (store.get('tokens'));
+    store.set('tokens', { ...tokens, scope: 'user-modify-playback-state user-read-playback-state' });
+
+    assert.equal(auth.isLoggedIn(), false);
+  });
+
+  it('keeps the granted scopes across refreshes', async () => {
+    await login();
+    tokenResponses.push(jsonResponse(200, { access_token: 'access-2', expires_in: 3600 }));
+    await auth.refresh();
+
+    assert.equal(auth.isLoggedIn(), true);
   });
 });

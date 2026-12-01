@@ -1,18 +1,20 @@
 /**
  * Game flow:
  *
- *   camera ──scan──► play track ──► "now playing" view ──tap "scan next"──► camera
+ *   camera ──scan──► startRound ──► "now playing" ──"Nächste Karte"──► endRound ──► camera
+ *                        ▲                │
+ *                        └─"Andere Karte"─┘  (same round, the way back stays)
  *
  * QR detection only runs while the camera view is visible. The camera stream
- * itself stays open (hidden) for the whole game, so "scan next card" is
- * instant and never has to re-acquire the device; it is released when the
- * game is left or the app goes to the background. Coordinates scanner,
- * playback service and view, but knows nothing about DOM details or HTTP.
+ * itself stays open (hidden) for the whole game, so "next card" is instant
+ * and never has to re-acquire the device; it is released when the game is
+ * left or the app goes to the background. Coordinates scanner, round
+ * service and view, but knows nothing about DOM details or HTTP.
  *
  * @module game/game-controller
  */
 
-import { parseTrackId } from '../core/track-id.js';
+import { CardError, parseCard } from '../core/card.js';
 import { AuthRequiredError, NoActiveDeviceError } from '../spotify/errors.js';
 import { describeError } from '../ui/error-messages.js';
 import { STRINGS } from '../ui/strings.js';
@@ -22,11 +24,14 @@ import { STRINGS } from '../ui/strings.js';
 /** @typedef {import('../scanner/camera.js').Camera} Camera */
 /** @typedef {import('../scanner/qr-scanner.js').QrScanner} QrScanner */
 /** @typedef {import('../core/scan-gate.js').ScanGate} ScanGate */
-/** @typedef {import('./playback-service.js').PlaybackService} PlaybackService */
-/** @typedef {import('./resume-scheduler.js').ResumeScheduler} ResumeScheduler */
+/** @typedef {import('./round-service.js').RoundService} RoundService */
+/** @typedef {import('../core/card.js').Card} Card */
+/** @typedef {import('../core/card.js').CardMapping} CardMapping */
+/** @typedef {import('../spotify/errors.js').RoundWarning} RoundWarning */
 /** @typedef {'camera' | 'playing'} Mode */
 
 const INVALID_CODE_DISPLAY_MS = 2_500;
+const WARNING_DISPLAY_MS = 5_000;
 const VIBRATION_PATTERN_MS = [80, 60, 120];
 
 /** Button label for each follow-up an error can offer. */
@@ -41,8 +46,8 @@ export class GameController {
   #camera;
   #scanner;
   #gate;
-  #playback;
-  #resumeScheduler;
+  #rounds;
+  #cards;
   #devicePicker;
   #onOpenSettings;
   #active = false;
@@ -52,6 +57,11 @@ export class GameController {
   #busy = false;
   /** @type {WakeLockSentinel | null} */
   #wakeLock = null;
+  /**
+   * A warning that came in while an action was running; shown once it is done.
+   * @type {RoundWarning | null}
+   */
+  #pendingWarning = null;
 
   /**
    * @param {object} deps
@@ -59,40 +69,42 @@ export class GameController {
    * @param {Camera} deps.camera
    * @param {QrScanner} deps.scanner
    * @param {ScanGate} deps.gate
-   * @param {PlaybackService} deps.playback
-   * @param {ResumeScheduler} deps.resumeScheduler Returns to the playlist after each scanned song.
+   * @param {RoundService} deps.rounds
+   * @param {CardMapping} [deps.cards] Resolves game cards that carry no Spotify link.
    * @param {DevicePicker} deps.devicePicker
    * @param {(notice?: string) => void} deps.onOpenSettings
    */
-  constructor({ view, camera, scanner, gate, playback, resumeScheduler, devicePicker, onOpenSettings }) {
+  constructor({ view, camera, scanner, gate, rounds, cards = {}, devicePicker, onOpenSettings }) {
     this.#view = view;
     this.#camera = camera;
     this.#scanner = scanner;
     this.#gate = gate;
-    this.#playback = playback;
-    this.#resumeScheduler = resumeScheduler;
+    this.#rounds = rounds;
+    this.#cards = cards;
     this.#devicePicker = devicePicker;
     this.#onOpenSettings = onOpenSettings;
 
     view.bind({
-      onOpenCamera: () => void this.#enterCameraMode(),
+      onScanOther: () => void this.#enterCameraMode(),
       onCloseCamera: () => void this.#enterPlayingMode({ celebrate: false }),
       onTogglePause: () => this.#runExclusive(() => this.#togglePause()),
+      onNextCard: () => this.#runExclusive(() => this.#nextCard()),
       onOpenSettings: () => this.#onOpenSettings(),
     });
+    rounds.onError((warning) => this.#onWarning(warning));
     document.addEventListener('visibilitychange', () => this.#onVisibilityChange());
   }
 
   /**
-   * Shows the game screen. Opens the camera, unless a song is already
-   * running from earlier in this session.
+   * Shows the game screen. Opens the camera, unless a round is running
+   * (e.g. the app was reloaded in the middle of one).
    */
   async start() {
     if (this.#active) return;
     this.#active = true;
     this.#view.show();
     await this.#acquireWakeLock();
-    if (this.#playback.hasPlayedTrack) await this.#enterPlayingMode({ celebrate: false });
+    if (this.#inRound) await this.#enterPlayingMode({ celebrate: false });
     else await this.#enterCameraMode();
   }
 
@@ -107,7 +119,7 @@ export class GameController {
 
   async #enterCameraMode() {
     this.#mode = 'camera';
-    this.#view.showCamera({ canClose: this.#playback.hasPlayedTrack });
+    this.#view.showCamera({ canClose: this.#inRound });
     await this.#startScanning();
   }
 
@@ -146,17 +158,25 @@ export class GameController {
     void this.#runExclusive(() => this.#playScannedCode(payload));
   }
 
+  get #inRound() {
+    return this.#rounds.getState() === 'IN_ROUND';
+  }
+
   /** @param {string} payload */
   async #playScannedCode(payload) {
-    const trackId = parseTrackId(payload);
-    if (!trackId) {
-      await this.#view.showError({ ...STRINGS.errors.invalidCode, autoHideMs: INVALID_CODE_DISPLAY_MS });
+    /** @type {Card} */
+    let card;
+    try {
+      card = parseCard(payload, this.#cards);
+    } catch (error) {
+      if (!(error instanceof CardError)) throw error;
+      const { title, text } = describeError(error);
+      await this.#view.showError({ title, text, autoHideMs: INVALID_CODE_DISPLAY_MS });
       return;
     }
 
     this.#view.showBusy();
-    await this.#withDevicePrompt(() => this.#playback.playTrack(trackId));
-    this.#resumeScheduler.kick();
+    await this.#withDevicePrompt(() => this.#rounds.startRound(card));
     navigator.vibrate?.(VIBRATION_PATTERN_MS);
     this.#view.hideOverlay();
     this.#view.setPlaying(true);
@@ -164,8 +184,32 @@ export class GameController {
   }
 
   async #togglePause() {
-    const isPlaying = await this.#withDevicePrompt(() => this.#playback.togglePause());
+    const isPlaying = await this.#withDevicePrompt(() => this.#rounds.togglePause());
     this.#view.setPlaying(isPlaying);
+  }
+
+  /** Back to the playlist, then on to the next card. */
+  async #nextCard() {
+    this.#view.showBusy();
+    await this.#withDevicePrompt(() => this.#rounds.endRound());
+    this.#view.hideOverlay();
+    await this.#enterCameraMode();
+  }
+
+  /** @param {RoundWarning} warning */
+  #onWarning(warning) {
+    if (this.#busy) {
+      this.#pendingWarning = warning;
+      return;
+    }
+    this.#showWarning(warning);
+  }
+
+  /** @param {RoundWarning} warning */
+  #showWarning(warning) {
+    if (!this.#active) return;
+    const { title, text } = describeError(warning);
+    void this.#view.showError({ title, text, autoHideMs: WARNING_DISPLAY_MS });
   }
 
   /**
@@ -184,7 +228,7 @@ export class GameController {
       const device = await this.#devicePicker.pick();
       if (!device) throw error;
       this.#view.showBusy();
-      await this.#playback.selectDevice(device);
+      await this.#rounds.selectDevice(device);
       return operation();
     }
   }
@@ -207,6 +251,9 @@ export class GameController {
       this.#busy = false;
       this.#scanner.resume();
     }
+    const warning = this.#pendingWarning;
+    this.#pendingWarning = null;
+    if (warning) this.#showWarning(warning);
   }
 
   /** @param {unknown} error */
@@ -227,14 +274,14 @@ export class GameController {
       await this.#startScanning();
     } else if (message.action === 'choose-device') {
       const device = await this.#devicePicker.pick();
-      if (device) await this.#playback.selectDevice(device).catch((e) => this.#reportError(e));
+      if (device) await this.#rounds.selectDevice(device).catch((e) => this.#reportError(e));
     }
   }
 
   /** Syncs the pause button with Spotify. Best effort; failures keep the current display. */
   async #refreshPlayState() {
     try {
-      this.#view.setPlaying(await this.#playback.isPlaying());
+      this.#view.setPlaying(await this.#rounds.isPlaying());
     } catch {
       this.#view.setPlaying(null);
     }

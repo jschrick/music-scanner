@@ -1,0 +1,478 @@
+/**
+ * Spotify side of a game round:
+ *
+ *   IDLE ──startRound──► IN_ROUND ──endRound──► IDLE
+ *              ▲            │
+ *              └─startRound─┘  (another card: new song, same way back)
+ *
+ * In the background a playlist runs on a Spotify device, and guests may add
+ * songs to it or queue songs by hand. Scanning a card starts its song at
+ * once, on repeat, so it neither ends in silence nor drifts into autoplay.
+ * `endRound` ("next card") returns to the playlist at the very song and
+ * position where it was interrupted, and re-queues hand-queued songs if
+ * Spotify dropped them.
+ *
+ * Where to return to is a snapshot taken when a round starts. It lives in
+ * localStorage, so a reload in the middle of a round does not lose it.
+ *
+ * None of the methods return song details.
+ *
+ * @module game/round-service
+ */
+
+import { PLAYBACK, ROUND } from '../config.js';
+import { sleep as defaultSleep } from '../core/async.js';
+import { NO_LOG, describeUri } from '../core/diagnostics.js';
+import { findManualQueue, missingFromFront } from '../core/queue.js';
+import {
+  NoActiveDeviceError,
+  PremiumRequiredError,
+  RoundWarning,
+  SpotifyApiError,
+  TrackNotReachedError,
+} from '../spotify/errors.js';
+
+/** @typedef {import('../spotify/player-api.js').PlayerApi} PlayerApi */
+/** @typedef {import('../spotify/player-api.js').Device} Device */
+/** @typedef {import('../spotify/player-api.js').PlaybackState} PlaybackState */
+/** @typedef {import('../spotify/player-api.js').RepeatState} RepeatState */
+/** @typedef {import('../storage/settings-store.js').SettingsStore} SettingsStore */
+/** @typedef {import('../storage/json-store.js').JsonStore} JsonStore */
+/** @typedef {import('../core/diagnostics.js').Logger} Logger */
+/** @typedef {import('../core/card.js').Card} Card */
+/** @typedef {'IDLE' | 'IN_ROUND'} RoundState */
+
+/**
+ * Where to return to after a round.
+ *
+ * @typedef {object} Snapshot
+ * @property {string | null} contextUri The interrupted playlist; `null` if nothing or no playlist was playing.
+ * @property {string | null} itemUri The song that was playing in it.
+ * @property {number} progressMs Where that song was interrupted.
+ * @property {RepeatState} repeatState
+ * @property {boolean} shuffle
+ * @property {string[] | null} queueUris The queue as Spotify reported it, `null` if not read.
+ */
+
+/**
+ * @typedef {object} Round
+ * @property {Snapshot} snapshot Taken when the round started; kept when another card is scanned.
+ * @property {string} trackUri The card's song.
+ * @property {string | null} deviceId
+ */
+
+/**
+ * @typedef {object} RoundOptions
+ * @property {boolean} fadeOut
+ * @property {number} fadeOutMs
+ * @property {number} fadeOutSteps
+ * @property {boolean} restoreQueue
+ * @property {number} queueSettleMs
+ * @property {number} maxPlaylistItems
+ */
+
+const STORAGE_KEY = 'round';
+const PLAYLIST_PREFIX = 'spotify:playlist:';
+
+export class RoundService {
+  #player;
+  #settings;
+  #store;
+  #sleep;
+  #now;
+  #log;
+  #whenVisible;
+  #options;
+  /** @type {Round | null} */
+  #round;
+  /** @type {Set<(warning: RoundWarning) => void>} */
+  #listeners = new Set();
+
+  /**
+   * @param {object} deps
+   * @param {PlayerApi} deps.player
+   * @param {SettingsStore} deps.settings Source of the remembered playback device.
+   * @param {JsonStore} deps.store Keeps the running round across reloads.
+   * @param {(ms: number) => Promise<void>} [deps.sleep]
+   * @param {() => number} [deps.now]
+   * @param {Logger} [deps.log] Records decisions for on-device diagnosis.
+   * @param {() => Promise<void>} [deps.whenVisible] Resolves once the app is in the foreground; pauses polling meanwhile.
+   * @param {Partial<RoundOptions>} [deps.options]
+   */
+  constructor({
+    player,
+    settings,
+    store,
+    sleep = defaultSleep,
+    now = Date.now,
+    log = NO_LOG,
+    whenVisible = async () => {},
+    options = {},
+  }) {
+    this.#player = player;
+    this.#settings = settings;
+    this.#store = store;
+    this.#sleep = sleep;
+    this.#now = now;
+    this.#log = log;
+    this.#whenVisible = whenVisible;
+    this.#options = { ...ROUND, ...options };
+    this.#round = store.get(STORAGE_KEY);
+  }
+
+  /** @returns {RoundState} */
+  getState() {
+    return this.#round ? 'IN_ROUND' : 'IDLE';
+  }
+
+  /**
+   * Registers a listener for problems that did not stop the game, e.g. the
+   * playlist having to start from its first song. Errors that do stop an
+   * operation are thrown by that operation instead.
+   *
+   * @param {(warning: RoundWarning) => void} listener
+   * @returns {() => void} Unsubscribes.
+   */
+  onError(listener) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /**
+   * Plays the card's song right away, on repeat. When no round is running,
+   * first remembers what to return to.
+   *
+   * @param {Card} card
+   * @throws {NoActiveDeviceError} If no device is active and the remembered one is unavailable.
+   * @throws {TrackNotReachedError} If Spotify did not start the song.
+   */
+  async startRound({ uri }) {
+    const fresh = this.#round === null;
+    const [state, queueUris] = await Promise.all([
+      this.#player.getPlayback(),
+      fresh && this.#options.restoreQueue ? this.#player.getQueue().catch(() => null) : null,
+    ]);
+    this.#rememberDevice(state);
+    const snapshot = fresh ? this.#snapshotOf(state, queueUris) : /** @type {Round} */ (this.#round).snapshot;
+
+    await this.#withDeviceRecovery(() => this.#playFaded(uri, state));
+
+    /** @type {Round} */
+    const round = { snapshot, trackUri: uri, deviceId: this.#deviceId() ?? null };
+    this.#save(round);
+
+    await this.#setRepeat('track');
+    await this.#waitUntilPlaying(uri);
+    this.#log.add('round.playing', { track: shortId(uri), fresh });
+  }
+
+  /**
+   * Returns to the playlist at the song and position where the round
+   * interrupted it, restores repeat and shuffle, and re-queues hand-queued
+   * songs that Spotify dropped. Without a playlist to return to, pauses.
+   */
+  async endRound() {
+    const round = this.#round;
+    if (!round) return;
+    const { snapshot } = round;
+
+    const resumed = await this.#withDeviceRecovery(() => this.#returnTo(snapshot));
+    this.#save(null);
+    this.#log.add('round.ended', { resumed });
+
+    if (resumed && this.#options.restoreQueue && snapshot.queueUris?.length) {
+      try {
+        await this.#restoreQueue(snapshot);
+      } catch (error) {
+        this.#log.add('queue.failed', describeError(error));
+        this.#warn(new RoundWarning('QUEUE_NOT_RESTORED', error));
+      }
+    }
+  }
+
+  /** @returns {Promise<boolean>} Whether Spotify is currently playing. */
+  async isPlaying() {
+    return Boolean((await this.#player.getPlayback())?.isPlaying);
+  }
+
+  /**
+   * Pauses if playing, resumes otherwise.
+   *
+   * @returns {Promise<boolean>} The new state: `true` if playing now.
+   */
+  async togglePause() {
+    return this.#withDeviceRecovery(async () => {
+      if (await this.isPlaying()) {
+        await this.#player.pause(this.#deviceId());
+        return false;
+      }
+      await this.#player.resume(this.#deviceId());
+      return true;
+    });
+  }
+
+  /** @returns {Promise<Device[]>} */
+  listDevices() {
+    return this.#player.getDevices();
+  }
+
+  /**
+   * Activates and remembers a playback device. If music is playing elsewhere,
+   * it moves over and keeps playing.
+   *
+   * @param {Device} device
+   */
+  async selectDevice(device) {
+    const playing = await this.isPlaying();
+    await this.#player.transferPlayback(device.id, playing);
+    this.#useDevice(device);
+    await this.#sleep(PLAYBACK.transferSettleMs);
+  }
+
+  /**
+   * @param {PlaybackState | null} state
+   * @param {string[] | null} queueUris
+   * @returns {Snapshot}
+   */
+  #snapshotOf(state, queueUris) {
+    const contextUri = state?.contextUri?.startsWith(PLAYLIST_PREFIX) ? state.contextUri : null;
+    /** @type {Snapshot} */
+    const snapshot = {
+      contextUri,
+      itemUri: contextUri ? state?.itemUri ?? null : null,
+      progressMs: contextUri ? state?.progressMs ?? 0 : 0,
+      repeatState: state?.repeatState ?? 'off',
+      shuffle: state?.shuffle ?? false,
+      queueUris: contextUri ? queueUris : null,
+    };
+    this.#log.add('round.snapshot', {
+      context: describeUri(state?.contextUri),
+      noContext: !contextUri,
+      item: shortId(snapshot.itemUri),
+      at: `${Math.round(snapshot.progressMs / 1000)}s`,
+      repeat: snapshot.repeatState,
+      shuffle: snapshot.shuffle,
+      queue: queueUris?.length,
+    });
+    return snapshot;
+  }
+
+  /**
+   * Fades the running music out (if any and if the device allows it), starts
+   * the song and puts the volume back.
+   *
+   * @param {string} uri
+   * @param {PlaybackState | null} state
+   */
+  async #playFaded(uri, state) {
+    const restoreVolume = await this.#fadeOut(state);
+    try {
+      await this.#player.playTrack(uri, this.#deviceId());
+    } finally {
+      if (restoreVolume !== null) {
+        await this.#player.setVolume(restoreVolume, this.#deviceId()).catch((error) => {
+          this.#log.add('volume.restore-failed', describeError(error));
+        });
+      }
+    }
+  }
+
+  /**
+   * @param {PlaybackState | null} state
+   * @returns {Promise<number | null>} The volume to restore, or `null` if it was not touched.
+   */
+  async #fadeOut(state) {
+    const { fadeOut, fadeOutMs, fadeOutSteps } = this.#options;
+    const volume = state?.device?.volumePercent;
+    if (!fadeOut || !state?.isPlaying || !state.device?.supportsVolume || !volume) return null;
+
+    for (let step = 1; step <= fadeOutSteps; step += 1) {
+      try {
+        await this.#player.setVolume(volume * (1 - step / fadeOutSteps), this.#deviceId());
+      } catch (error) {
+        // Some devices refuse volume changes (403); the fade is a nicety, carry on without it.
+        this.#log.add('volume.fade-skipped', describeError(error));
+        return step === 1 ? null : volume;
+      }
+      await this.#sleep(fadeOutMs / fadeOutSteps);
+    }
+    return volume;
+  }
+
+  /**
+   * @param {Snapshot} snapshot
+   * @returns {Promise<boolean>} Whether the playlist plays again.
+   */
+  async #returnTo(snapshot) {
+    const deviceId = this.#deviceId();
+    if (!snapshot.contextUri) {
+      await this.#player.pause(deviceId).catch(ignoreAlreadyPaused);
+      await this.#setRepeat(snapshot.repeatState);
+      return false;
+    }
+
+    await this.#player.setShuffle(snapshot.shuffle, deviceId).catch((error) => {
+      if (error instanceof NoActiveDeviceError) throw error;
+      this.#log.add('shuffle.failed', describeError(error));
+    });
+    try {
+      await this.#player.playContext(snapshot.contextUri, {
+        itemUri: snapshot.itemUri ?? undefined,
+        positionMs: snapshot.progressMs,
+        deviceId,
+      });
+    } catch (error) {
+      if (!isRejectedOffset(error)) throw error;
+      // The interrupted song is no longer in the playlist (or never was, e.g. a queued song).
+      this.#log.add('round.offset-rejected', describeError(error));
+      await this.#player.playContext(snapshot.contextUri, { deviceId });
+      this.#warn(new RoundWarning('RESUMED_FROM_START', error));
+    }
+    await this.#setRepeat(snapshot.repeatState);
+    return true;
+  }
+
+  /**
+   * @param {Snapshot} snapshot
+   */
+  async #restoreQueue(snapshot) {
+    const playlistId = /** @type {string} */ (snapshot.contextUri).slice(PLAYLIST_PREFIX.length);
+    const [playlistUris] = await Promise.all([
+      this.#player.getPlaylistItemUris(playlistId, this.#options.maxPlaylistItems),
+      this.#sleep(this.#options.queueSettleMs),
+    ]);
+    const manual = findManualQueue({
+      playlistUris,
+      currentUri: snapshot.itemUri,
+      queueUris: snapshot.queueUris ?? [],
+      shuffle: snapshot.shuffle,
+      repeatContext: snapshot.repeatState === 'context',
+    });
+    if (manual.length === 0) return;
+
+    const missing = missingFromFront(manual, await this.#player.getQueue());
+    for (const uri of missing) await this.#player.addToQueue(uri, this.#deviceId());
+    this.#log.add('queue.restored', { manual: manual.length, requeued: missing.length });
+  }
+
+  /** @param {RepeatState} state */
+  async #setRepeat(state) {
+    try {
+      await this.#player.setRepeat(state, this.#deviceId());
+    } catch (error) {
+      if (error instanceof NoActiveDeviceError) throw error;
+      this.#log.add('repeat.failed', { state, ...describeError(error) });
+      this.#warn(new RoundWarning('REPEAT_NOT_SET', error));
+    }
+  }
+
+  /** @param {string} uri */
+  async #waitUntilPlaying(uri) {
+    let deadline = this.#now() + PLAYBACK.startTimeoutMs;
+    for (;;) {
+      const hiddenSince = this.#now();
+      await this.#whenVisible();
+      deadline += this.#now() - hiddenSince;
+
+      await this.#sleep(PLAYBACK.pollIntervalMs);
+      const state = await this.#player.getPlayback();
+      if (state && (state.itemUri === uri || state.linkedFromUri === uri)) {
+        if (!state.isPlaying) await this.#player.resume(this.#deviceId());
+        return;
+      }
+      if (this.#now() >= deadline) throw new TrackNotReachedError();
+    }
+  }
+
+  /**
+   * Runs an operation; if Spotify reports no active device, activates the
+   * remembered device (when it is online) and tries once more.
+   *
+   * @template T
+   * @param {() => Promise<T>} operation
+   * @returns {Promise<T>}
+   */
+  async #withDeviceRecovery(operation) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!(error instanceof NoActiveDeviceError)) throw error;
+      const saved = this.#settings.getDevice();
+      const devices = saved ? await this.#player.getDevices() : [];
+      const device = devices.find((d) => d.id === saved?.id && !d.isRestricted);
+      if (!device) throw error;
+
+      this.#log.add('device.recover', { device: device.id.slice(0, 4) });
+      await this.#player.transferPlayback(device.id, false);
+      this.#useDevice(device);
+      await this.#sleep(PLAYBACK.transferSettleMs);
+      return operation();
+    }
+  }
+
+  /** @param {PlaybackState | null} state */
+  #rememberDevice(state) {
+    if (state?.device) this.#useDevice(state.device);
+  }
+
+  /** @param {{ id: string, name: string }} device */
+  #useDevice(device) {
+    this.#settings.setDevice(device);
+    if (this.#round && this.#round.deviceId !== device.id) this.#save({ ...this.#round, deviceId: device.id });
+  }
+
+  /** @returns {string | undefined} */
+  #deviceId() {
+    return this.#settings.getDevice()?.id ?? this.#round?.deviceId ?? undefined;
+  }
+
+  /** @param {Round | null} round */
+  #save(round) {
+    this.#round = round;
+    if (round) this.#store.set(STORAGE_KEY, round);
+    else this.#store.remove(STORAGE_KEY);
+  }
+
+  /** @param {RoundWarning} warning */
+  #warn(warning) {
+    for (const listener of this.#listeners) listener(warning);
+  }
+}
+
+/**
+ * Spotify answers 4xx when `offset.uri` is not part of the context.
+ *
+ * @param {unknown} error
+ */
+function isRejectedOffset(error) {
+  return (
+    error instanceof SpotifyApiError &&
+    !(error instanceof NoActiveDeviceError) &&
+    !(error instanceof PremiumRequiredError) &&
+    [400, 404].includes(error.status)
+  );
+}
+
+/**
+ * Pausing a paused player fails with 403 "Restriction violated"; that is fine here.
+ *
+ * @param {unknown} error
+ */
+function ignoreAlreadyPaused(error) {
+  if (error instanceof SpotifyApiError && error.status === 403 && !(error instanceof PremiumRequiredError)) return;
+  throw error;
+}
+
+/**
+ * @param {unknown} error
+ * @returns {import('../core/diagnostics.js').Details}
+ */
+function describeError(error) {
+  if (error instanceof SpotifyApiError) return { status: error.status, reason: error.reason, message: error.message };
+  return { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
+}
+
+/** @param {string | null | undefined} uri First characters of the ID only: enough to match log lines, not to look it up. */
+function shortId(uri) {
+  return uri ? (uri.split(':')[2] ?? uri).slice(0, 4) : 'none';
+}

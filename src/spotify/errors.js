@@ -64,3 +64,23 @@ export class TrackNotReachedError extends Error {
     this.name = 'TrackNotReachedError';
   }
 }
+
+/**
+ * @typedef {'RESUMED_FROM_START' | 'QUEUE_NOT_RESTORED' | 'REPEAT_NOT_SET'} RoundWarningCode
+ */
+
+/**
+ * Something went wrong that did not stop the game, e.g. the playlist had to
+ * start from the top. Reported through `RoundService#onError`, never thrown.
+ */
+export class RoundWarning extends Error {
+  /**
+   * @param {RoundWarningCode} code
+   * @param {unknown} [cause]
+   */
+  constructor(code, cause) {
+    super(`Round warning: ${code}`, { cause });
+    this.name = 'RoundWarning';
+    this.code = code;
+  }
+}

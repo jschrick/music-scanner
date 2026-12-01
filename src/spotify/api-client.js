@@ -144,7 +144,8 @@ function toApiError(status, payload) {
   const reason = payload?.error?.reason ?? null;
   const message = payload?.error?.message ?? `Spotify request failed with status ${status}`;
 
-  if (reason === 'NO_ACTIVE_DEVICE' || (status === 404 && /no active device/i.test(message))) {
+  // "Device not found": the device_id sent along is offline. Same remedy as no device at all.
+  if (reason === 'NO_ACTIVE_DEVICE' || (status === 404 && /no active device|device not found/i.test(message))) {
     return new NoActiveDeviceError();
   }
   if (reason === 'PREMIUM_REQUIRED') return new PremiumRequiredError();

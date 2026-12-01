@@ -115,6 +115,7 @@
         </div>
         <h2 class="playing-view__title" data-ref="playing-title" aria-live="polite"></h2>
         <p class="playing-view__prompt" data-ref="playing-prompt"></p>
+        <button class="link-button" type="button" data-ref="scan-other"></button>
       </div>
 
       <nav class="playing-view__actions" aria-label="Steuerung">
@@ -122,9 +123,9 @@
           <svg class="icon" aria-hidden="true"><use data-ref="toggle-pause-icon" href="#icon-pause"/></svg>
           <span data-ref="toggle-pause-label">Pause</span>
         </button>
-        <button class="button button--primary button--xl" type="button" data-ref="open-camera">
+        <button class="button button--primary button--xl" type="button" data-ref="next-card">
           <svg class="icon" aria-hidden="true"><use href="#icon-scan"/></svg>
-          Nächste Karte scannen
+          <span data-ref="next-card-label"></span>
         </button>
       </nav>
     </div>

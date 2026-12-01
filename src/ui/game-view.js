@@ -3,7 +3,7 @@
  *
  * - **camera**  – live camera with a viewfinder, open only while scanning
  * - **playing** – a "now playing" stage (never the actual song) with pause
- *                 and "scan next card" buttons
+ *                 and "next card" buttons
  *
  * plus a busy/error overlay on top of either. Purely presentational: it
  * renders what it is told and reports user intents through callbacks.
@@ -31,7 +31,9 @@ const REFS = /** @type {const} */ ([
   'toggle-pause',
   'toggle-pause-icon',
   'toggle-pause-label',
-  'open-camera',
+  'scan-other',
+  'next-card',
+  'next-card-label',
   'overlay',
   'overlay-title',
   'overlay-text',
@@ -41,7 +43,8 @@ const REFS = /** @type {const} */ ([
 
 /**
  * @typedef {object} GameIntents
- * @property {() => void} onOpenCamera
+ * @property {() => void} onScanOther Scan another card without ending the round.
+ * @property {() => void} onNextCard Ends the round and scans the next card.
  * @property {() => void} onCloseCamera
  * @property {() => void} onTogglePause
  * @property {() => void} onOpenSettings
@@ -76,6 +79,8 @@ export class GameView {
     this.#refs.brand.textContent = `${STRINGS.event.badge} · ${STRINGS.event.title}`;
     this.#refs['disc-label'].textContent = STRINGS.event.badge;
     this.#refs['playing-prompt'].textContent = STRINGS.game.playingPrompt;
+    this.#refs['scan-other'].textContent = STRINGS.game.scanOther;
+    this.#refs['next-card-label'].textContent = STRINGS.game.nextCard;
 
     this.#refs['overlay-action'].addEventListener('click', (event) => {
       event.stopPropagation();
@@ -93,7 +98,8 @@ export class GameView {
   /** @param {GameIntents} intents */
   bind(intents) {
     const refs = this.#refs;
-    refs['open-camera'].addEventListener('click', intents.onOpenCamera);
+    refs['scan-other'].addEventListener('click', intents.onScanOther);
+    refs['next-card'].addEventListener('click', intents.onNextCard);
     refs['close-camera'].addEventListener('click', intents.onCloseCamera);
     refs['toggle-pause'].addEventListener('click', intents.onTogglePause);
     refs['camera-settings'].addEventListener('click', intents.onOpenSettings);

@@ -12,8 +12,7 @@
 import { SCAN } from './config.js';
 import { ScanGate } from './core/scan-gate.js';
 import { GameController } from './game/game-controller.js';
-import { PlaybackService } from './game/playback-service.js';
-import { ResumeScheduler } from './game/resume-scheduler.js';
+import { RoundService } from './game/round-service.js';
 import { Camera } from './scanner/camera.js';
 import { QrScanner } from './scanner/qr-scanner.js';
 import { SpotifyApiClient } from './spotify/api-client.js';
@@ -39,21 +38,17 @@ async function bootstrap() {
     getClientId: () => settings.getClientId(),
     redirectUri: redirectUriFor(location),
   });
-  const playback = new PlaybackService({
+  const rounds = new RoundService({
     player: new PlayerApi(new SpotifyApiClient({ auth })),
     settings,
+    store,
     log,
+    whenVisible,
   });
-  const resumeScheduler = new ResumeScheduler({ check: () => playback.checkResume(), log });
-  // Timers are frozen while the app is in the background (e.g. while someone uses
-  // the Spotify app on the same tablet). Catch up as soon as it is visible again.
-  document.addEventListener('visibilitychange', () => {
-    log.add(document.hidden ? 'app.hidden' : 'app.visible');
-    if (!document.hidden) resumeScheduler.kick();
-  });
+  document.addEventListener('visibilitychange', () => log.add(document.hidden ? 'app.hidden' : 'app.visible'));
   const devicePicker = new DevicePicker({
     dialog: /** @type {HTMLDialogElement} */ (requireElement('device-dialog')),
-    listDevices: () => playback.listDevices(),
+    listDevices: () => rounds.listDevices(),
   });
 
   /** Message to show on the settings screen the next time it opens. */
@@ -70,8 +65,8 @@ async function bootstrap() {
     camera: new Camera(gameView.video),
     scanner: new QrScanner({ video: gameView.video, intervalMs: SCAN.frameIntervalMs }),
     gate: new ScanGate({ windowMs: SCAN.duplicateWindowMs }),
-    playback,
-    resumeScheduler,
+    rounds,
+    cards: await loadCardMapping(),
     devicePicker,
     onOpenSettings: openSettings,
   });
@@ -124,6 +119,41 @@ async function completeLoginRedirect(auth) {
     history.replaceState(null, '', auth.redirectUri + '#settings');
     return describeError(error).text;
   }
+}
+
+/**
+ * Loads the optional mapping for game cards that carry no Spotify link
+ * (`cards.json` next to `index.html`). Without it, only Spotify links work.
+ *
+ * @returns {Promise<import('./core/card.js').CardMapping>}
+ */
+async function loadCardMapping() {
+  try {
+    const response = await fetch('cards.json', { cache: 'no-cache' });
+    if (!response.ok) return {};
+    const json = await response.json();
+    return json && typeof json === 'object' && !Array.isArray(json) ? json : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Resolves once the page is visible. Polling waits for it, since timers are
+ * throttled in the background and nobody is looking anyway.
+ *
+ * @returns {Promise<void>}
+ */
+function whenVisible() {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', onChange);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
 }
 
 /** @param {string} target */

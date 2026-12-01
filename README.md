@@ -2,10 +2,10 @@
 
 A small, dependency-free Progressive Web App for a home-made music quiz,
 themed for a 50th birthday. Each song card carries a QR code with a Spotify
-track link. Point a tablet at a card and the song starts **immediately** on your
-Spotify speaker. **Title, artist and cover are never shown**, so the guessing
-stays fair. When the song ends, the playlist that was running before continues
-where it was interrupted.
+track link (or is a card of the original board game, resolved via `cards.json`).
+Point a tablet at a card and the song starts **immediately** on your Spotify
+speaker. **Title, artist and cover are never shown**, so the guessing stays fair. With "Nächste Karte", the party playlist continues with the
+same song at the same position, and songs guests queued by hand are kept.
 
 - Static HTML/CSS/ES modules. No backend, no build step, hosted on GitHub Pages.
 - Spotify login via **Authorization Code Flow with PKCE**: no client secret
@@ -21,51 +21,71 @@ where it was interrupted.
 ### Game flow
 
 ```
- camera view ──scan──► play song ──► "now playing" view ──"Nächste Karte scannen"──┐
-      ▲                                                                            │
-      └────────────────────────────────────────────────────────────────────────────┘
+ camera ──scan──► song plays (on repeat) ──"Nächste Karte"──► playlist continues ──┐
+    ▲                    │                                                         │
+    │                    └──"Andere Karte scannen"──► camera (same round)          │
+    └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 QR detection only runs while the camera view is visible. The "now playing" view
 shows a spinning record, never the song.
 
-### Playing a card without touching the queue
+### Rounds
 
-The Spotify Web API can only **append** to the queue. It cannot insert at the
-front, reorder or remove. Queueing the scanned song would therefore mean
-skipping over everything the user had queued. Instead, the song is started
-directly and the interrupted playlist is restored afterwards:
+All Spotify logic of a round lives in [`src/game/round-service.js`](src/game/round-service.js):
 
 ```
-scan ─► GET /me/player               remember playlist, track and position
-     ─► PUT /me/player/play          { uris: [scanned track] }   (queue untouched)
-     ─► GET /me/player (poll)        verify the track is playing
-        … song plays …               checks get rarer far from the end,
-                                     precise shortly before it
-     ─► PUT /me/player/play          { context_uri, offset, position_ms }
-                                     1.2 s before the end: back to the playlist
+startRound(card)     IDLE → IN_ROUND
+  GET  /me/player, GET /me/player/queue   snapshot: playlist, song, position, repeat,
+                                          shuffle, queue → localStorage
+  PUT  /me/player/volume (several)        fade the playlist out (skipped if unsupported)
+  PUT  /me/player/play { uris }           the card's song
+  PUT  /me/player/volume                  volume back
+  PUT  /me/player/repeat?state=track      no autoplay or radio after the song
+  GET  /me/player (poll, ≤ 5 s)           verify it plays
+
+endRound()           IN_ROUND → IDLE
+  PUT  /me/player/shuffle                 as before the round
+  PUT  /me/player/play { context_uri, offset: { uri }, position_ms }
+  PUT  /me/player/repeat                  as before the round
+  GET  /playlists/{id}/items, GET /me/player/queue
+  POST /me/player/queue (each)            re-queue hand-queued songs Spotify dropped
 ```
 
 Details:
 
-- Scanning several cards in a row always returns to the **original** playlist position.
-- If someone changes the music in Spotify in the meantime, the app does not interfere.
-- If the interrupted track came from the queue rather than the playlist, the
-  playlist itself is started.
+- **Second card in a round** ("Andere Karte scannen"): the new song starts, the
+  snapshot stays. "Nächste Karte" still returns to the original playlist position.
+- **Reload mid-round:** the snapshot is in `localStorage`; the app reopens in the
+  round and "Nächste Karte" works as usual.
+- **No playlist before the round** (nothing playing, an album, Liked Songs):
+  "Nächste Karte" only pauses.
+- **Interrupted song removed from the playlist:** it restarts from its first song,
+  with a short notice.
+- **The queue.** The Web API can only append to the queue, never clear or
+  reorder it, and `GET /me/player/queue` returns hand-queued and upcoming
+  playlist songs in one list (about 20 entries). Everything before the next
+  playlist song counts as queued by hand. With shuffle, the playlist order is
+  unknown, so everything that is not in the playlist counts. After the return,
+  only songs that are now missing at the front are queued again, so nothing is
+  duplicated if Spotify kept the queue. Can be switched off in
+  [`src/config.js`](src/config.js) (`ROUND.restoreQueue`), as can the fade.
 
-Spotify responses are reduced to IDs, URIs and numbers in `player-api.js`, so
-track metadata never reaches the UI or a log.
+Responses are reduced to IDs, URIs and numbers in `player-api.js`, so track
+metadata never reaches the UI or a log.
 
 ### Error handling
 
 | Situation | Behaviour |
 |---|---|
-| No active device (`404 NO_ACTIVE_DEVICE`) | Re-activates the last used device. If that is offline, shows a device picker, then retries. |
+| No active device (`404 NO_ACTIVE_DEVICE`, or the remembered device is offline) | Re-activates the last used device. If that is offline, shows a device picker, then retries. |
 | `403 PREMIUM_REQUIRED` | Clear message that Spotify Premium is required. |
 | Other `403` | Hint to check *User Management* in the developer dashboard. |
 | `429` | Waits for `Retry-After` (up to 30 s, 2 retries), then shows a message. |
 | `401` | Refreshes the token once and retries transparently. |
 | Same QR code within 5 s | Ignored. |
+| Volume control refused (`403`) | The fade is skipped silently. |
+| Problems that do not stop the game (playlist from the top, queue not restored, repeat not set) | Short notice that disappears by itself. |
 
 ## Project structure
 
@@ -76,13 +96,15 @@ sw.js                    Service worker (app shell only, never caches Spotify)
 src/
   main.js                Composition root and hash router (#settings / #play)
   config.js              Constants; intentionally free of credentials
-  core/                  Pure logic: track-ID parsing, scan de-duplication
+  core/                  Pure logic: card parsing, queue filtering, scan de-duplication
   spotify/               PKCE auth, HTTP client, typed player endpoints, errors
-  game/                  PlaybackService (play/resume), ResumeScheduler, GameController (flow)
+  game/                  RoundService (Spotify side of a round), GameController (flow)
   scanner/               Camera (getUserMedia) and QR detection loop
   storage/               Namespaced localStorage persistence, settings
   ui/                    Views, device picker, confetti, all German UI strings
 tests/                   node:test unit tests
+cards.example.json       Template for cards.json (board-game cards → Spotify)
+NOTES.md                 Behaviour of Spotify to verify on a real device
 tools/render_icons.py    Regenerates the PNG icons from the design
 ```
 
@@ -128,7 +150,17 @@ collaborators through its constructor, which keeps it testable without a browser
 4. Under **Which API/SDKs are you planning to use?**, tick **Web API**, then save.
 5. Open the app's **User Management** tab and add the Spotify account(s) that will
    play (name and e-mail of the Spotify account). This applies to your own account too.
+   At most 5 accounts; the app owner needs Premium.
 6. Copy the **Client ID** from the app's *Basic Information* page. The client secret is not needed.
+
+The app asks for these scopes: `user-read-playback-state`, `user-modify-playback-state`,
+`user-read-currently-playing` (control), `playlist-read-private`,
+`playlist-read-collaborative` (to tell the playlist apart from hand-queued songs).
+A session from an older version without the playlist scopes is asked to log in once more.
+
+In development mode, a playlist can only be read if the logged-in account owns
+it or collaborates on it. For other playlists the game still works, but
+hand-queued songs are not restored if Spotify drops them.
 
 ### c) Connect the tablet
 
@@ -151,36 +183,52 @@ and kept in that browser's `localStorage` only.
 > **Tip:** Play the music on a **separate** speaker. If the tablet itself plays the
 > music, the Spotify app's media notification on the tablet shows the title.
 
-### Quick test: is the queue preserved?
+### Quick test
 
-Whether Spotify keeps the user queue when a track is started directly is not
-documented. A two-minute check with your own setup:
+1. Start the party playlist, queue two songs manually ("Add to queue").
+2. Scan a card. The card's song must start at once; let it run past its end: it repeats.
+3. Tap **Nächste Karte**. The playlist continues with the
+   interrupted song at the same spot, followed by the two queued songs.
 
-1. In Spotify, queue two songs manually ("Add to queue").
-2. Scan a card. The card's song must start at once.
-3. Open the queue in the Spotify app. Both queued songs must still be listed.
-4. Seek the scanned song to its last seconds. The playlist must resume, followed by the queued songs.
+[`NOTES.md`](NOTES.md) lists the Spotify behaviour this relies on and how to check it in detail.
 
 ## Playing
 
 | Control | Action |
 |---|---|
-| Hold a card in the frame | Plays the song, vibrates, closes the camera and shows the "now playing" view |
+| Hold a card in the frame | Plays the song on repeat, vibrates, closes the camera and shows the "now playing" view |
 | **Pause / Weiter** | Pauses or resumes the music |
-| **Nächste Karte scannen** | Opens the camera again |
+| **Nächste Karte** | Back to the playlist, then opens the camera |
+| **Andere Karte scannen** | Opens the camera within the round, e.g. after scanning the wrong card |
 | ✕ (camera view) | Back to the "now playing" view without scanning |
 | ⚙ | Settings: start the game or log out |
 
-Keep the app open in the foreground during the game: it is what switches back to
-the playlist after each song. The screen stays on automatically while the app is open.
+The app can be closed or put in the background during a round: the song simply
+repeats until "Nächste Karte". The screen stays on automatically while the app is open.
 
 Accepted QR contents:
 
 - `https://open.spotify.com/track/<id>`, also with `?si=…` and locale segments such as `/intl-de/`
 - `spotify:track:<id>`
 - `?t=<id>`, bare or as the query of any URL
+- Links of the original board game's cards (`hitstergame.com/...`), if listed in `cards.json`
 
 Anything else shows a friendly "Kein Spotify-Song" message.
+
+### `cards.json` (optional)
+
+Cards of the board game carry a link with a card ID instead of a Spotify link.
+To use them, copy [`cards.example.json`](cards.example.json) to `cards.json` next
+to `index.html` and list each card: the key is the link's path, lower case,
+without slashes at either end.
+
+```json
+{
+  "de/00118": { "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC" }
+}
+```
+
+Unknown game cards show "Karte unbekannt".
 
 ---
 
@@ -204,18 +252,18 @@ CI (`.github/workflows/ci.yml`) runs tests and type check on every push and pull
 
 ### Known limitations
 
-- **App must stay open.** Returning to the playlist is driven by the app. If it is
-  closed or in the background when a scanned song ends, Spotify continues with
-  the queue or autoplay instead.
-- **Last second.** The switch back happens about 1.2 s before the scanned song
-  ends, so its very end is cut off.
+- **Queue detection is a heuristic** (see "Rounds"). With shuffle, songs queued
+  by hand that are also in the playlist are not recognised. At the very end of a
+  playlist that does not repeat, autoplay suggestions may be mistaken for
+  hand-queued songs. Only the first ~20 queue entries are visible to the API.
+- **Interrupted song from the queue:** if a hand-queued song was playing when the
+  card was scanned, the playlist cannot resume at it and starts from the top.
 - **Track relinking.** If Spotify substitutes a regional version of a track, the
-  playing ID differs from the scanned one and the app reports "Song startet nicht".
-  This is rare for mainstream tracks.
+  app accepts it via `linked_from`.
 
 ## Privacy
 
-Everything stays on the device: the Client ID, OAuth tokens and the last used
-device live in `localStorage` under the `music-scanner:` prefix. **Abmelden** in
+Everything stays on the device: the Client ID, OAuth tokens, the last used
+device and the running round live in `localStorage` under the `music-scanner:` prefix. **Abmelden** in
 the settings removes all of it. The app talks only to `accounts.spotify.com` and
 `api.spotify.com`.

@@ -10,8 +10,17 @@
 export const SPOTIFY_ACCOUNTS_URL = 'https://accounts.spotify.com';
 export const SPOTIFY_API_URL = 'https://api.spotify.com/v1';
 
-/** OAuth scopes required to control playback. Nothing that can read the library. */
-export const SPOTIFY_SCOPES = ['user-modify-playback-state', 'user-read-playback-state'];
+/**
+ * OAuth scopes: playback control, plus read access to playlists so the
+ * interrupted playlist can be told apart from songs guests queued by hand.
+ */
+export const SPOTIFY_SCOPES = [
+  'user-read-playback-state',
+  'user-modify-playback-state',
+  'user-read-currently-playing',
+  'playlist-read-private',
+  'playlist-read-collaborative',
+];
 
 /** Namespace for every localStorage key written by this app. */
 export const STORAGE_PREFIX = 'music-scanner:';
@@ -32,17 +41,19 @@ export const PLAYBACK = Object.freeze({
   transferSettleMs: 800,
 });
 
-export const RESUME = Object.freeze({
-  /** Switch back to the playlist this long before the scanned song ends. */
-  leadMs: 1_200,
-  /** Upper bound between two checks, so seeks in the Spotify app are noticed in time. */
-  maxCheckIntervalMs: 4_000,
-  /** Lower bound between two checks. */
-  minCheckIntervalMs: 300,
-  /** Retry delay after a failed check (e.g. network hiccup). */
-  retryDelayMs: 10_000,
-  /** Consecutive failed checks after which the resume is abandoned. */
-  maxFailures: 3,
+export const ROUND = Object.freeze({
+  /** Fade the background music out before a card's song starts. Ignored by devices without volume control. */
+  fadeOut: true,
+  /** Duration of that fade. Delays the start of the song by about this much. */
+  fadeOutMs: 1_000,
+  /** Volume steps of the fade. */
+  fadeOutSteps: 4,
+  /** Re-queue songs guests had queued, if Spotify dropped them during the round. */
+  restoreQueue: true,
+  /** Spotify needs a moment after resuming the playlist before the queue reflects it. */
+  queueSettleMs: 1_000,
+  /** Upper bound for reading the playlist (pages of 50 items), to keep the return fast. */
+  maxPlaylistItems: 1_000,
 });
 
 export const HTTP = Object.freeze({

@@ -19,6 +19,7 @@ import { createCodeChallenge, createRandomString } from './pkce.js';
  * @property {string} refreshToken
  * @property {number} expiresAt Epoch milliseconds.
  * @property {string} clientId The Client ID the tokens were issued for.
+ * @property {string} [scope] Space-separated scopes granted. Missing in sessions of older app versions.
  */
 
 /**
@@ -26,6 +27,7 @@ import { createCodeChallenge, createRandomString } from './pkce.js';
  * @property {string} verifier PKCE code verifier.
  * @property {string} state Anti-CSRF value echoed back by Spotify.
  * @property {string} clientId
+ * @property {string} scope Space-separated scopes requested.
  */
 
 const KEY_TOKENS = 'tokens';
@@ -78,10 +80,14 @@ export class SpotifyAuth {
     return this.#redirectUri;
   }
 
-  /** @returns {boolean} Whether tokens exist for the currently configured Client ID. */
+  /**
+   * @returns {boolean} Whether tokens exist for the currently configured
+   *   Client ID and cover all scopes the app needs. After the app started
+   *   needing more scopes, older sessions have to log in once more.
+   */
   isLoggedIn() {
     const tokens = this.#readTokens();
-    return tokens !== null && tokens.clientId === this.#getClientId();
+    return tokens !== null && tokens.clientId === this.#getClientId() && hasAllScopes(tokens.scope);
   }
 
   /**
@@ -95,13 +101,13 @@ export class SpotifyAuth {
     const verifier = createRandomString(64);
     const state = createRandomString(24);
     /** @type {PendingLogin} */
-    const pending = { verifier, state, clientId };
+    const pending = { verifier, state, clientId, scope: SPOTIFY_SCOPES.join(' ') };
     this.#store.set(KEY_PENDING, pending);
 
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: clientId,
-      scope: SPOTIFY_SCOPES.join(' '),
+      scope: pending.scope,
       redirect_uri: this.#redirectUri,
       code_challenge_method: 'S256',
       code_challenge: await createCodeChallenge(verifier),
@@ -138,7 +144,7 @@ export class SpotifyAuth {
       client_id: pending.clientId,
       code_verifier: pending.verifier,
     });
-    await this.#requestTokens(body, pending.clientId);
+    await this.#requestTokens(body, pending.clientId, { scope: pending.scope });
     return true;
   }
 
@@ -182,16 +188,17 @@ export class SpotifyAuth {
       refresh_token: tokens.refreshToken,
       client_id: tokens.clientId,
     });
-    return this.#requestTokens(body, tokens.clientId, tokens.refreshToken);
+    return this.#requestTokens(body, tokens.clientId, tokens);
   }
 
   /**
    * @param {URLSearchParams} body
    * @param {string} clientId
-   * @param {string} [previousRefreshToken] Kept if Spotify does not rotate it.
+   * @param {{ refreshToken?: string, scope?: string }} previous Kept where Spotify's answer leaves them out
+   *   (refresh token not rotated, scope not repeated).
    * @returns {Promise<TokenSet>}
    */
-  async #requestTokens(body, clientId, previousRefreshToken) {
+  async #requestTokens(body, clientId, previous) {
     const response = await this.#fetch(`${SPOTIFY_ACCOUNTS_URL}/api/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -208,9 +215,10 @@ export class SpotifyAuth {
     /** @type {TokenSet} */
     const tokens = {
       accessToken: json.access_token,
-      refreshToken: json.refresh_token ?? previousRefreshToken,
+      refreshToken: json.refresh_token ?? previous.refreshToken,
       expiresAt: this.#now() + json.expires_in * 1000,
       clientId,
+      scope: json.scope ?? previous.scope,
     };
     this.#store.set(KEY_TOKENS, tokens);
     return tokens;
@@ -226,4 +234,10 @@ export class SpotifyAuth {
     if (!clientId) throw new AuthRequiredError('No Spotify Client ID configured');
     return clientId;
   }
+}
+
+/** @param {string | undefined} granted */
+function hasAllScopes(granted) {
+  const scopes = new Set((granted ?? '').split(' '));
+  return SPOTIFY_SCOPES.every((scope) => scopes.has(scope));
 }
